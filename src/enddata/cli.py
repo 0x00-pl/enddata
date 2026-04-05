@@ -10,6 +10,8 @@
     enddata collection characters --force      # 核对远端 HEAD、有更新才增量拉取,随后本地重读
     enddata analysis team                       # 配队分析:技能/天赋/潜能的需求与产出资源解析
     enddata analysis recipe 铁制零件 10         # 配方用料倒推(z3 求解):产物 → 原料清单
+    enddata analysis machine                   # 配方 → 机器映射:机器清单/明细 + 供电与环境容量警告(不求解)
+    enddata analysis machine --solve s.json    # 接入 recipe --json 求解配方组,推导机器占用并校验容量
     enddata idmap build                         # 扫描 rmxlinux 源,重建 data/id_map/ 关联规则产物
     enddata idmap relate <file#path>            # 按定位符返回同组定位符列表(path 列表)
     enddata version --record
@@ -21,7 +23,7 @@ from __future__ import annotations
 
 import argparse
 
-from analysis import gacha, recipe_calc, team_comp
+from analysis import gacha, machine_map, recipe_calc, team_comp
 from analysis import solvers as recipe_solvers
 from collection import (
     build_all,
@@ -103,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="进阶分析:基于 data/ 数据集二次计算(产物入 data/analysis/ 与 reports/)",
     )
     ana_sub = ana.add_subparsers(dest="analysis_target", required=True,
-                                 metavar="{team,gacha,recipe}")
+                                 metavar="{team,gacha,recipe,machine}")
     ana_sub.add_parser(
         "team", help="配队分析:技能/天赋/潜能的需求与产出资源解析 → reports/team-analysis.md",
     )
@@ -157,6 +159,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true",
         help="以 JSON 输出机器可读结果(展开树 + 用料合计 + 制造步骤)",
     )
+    machine_p = ana_sub.add_parser(
+        "machine",
+        help="配方 → 机器映射:机器清单/配方明细 + 散布机·热能池·维持容量警告"
+             "(只警告不求解)→ reports/machine-map.md",
+    )
+    machine_p.add_argument(
+        "--solve", default=None, metavar="FILE",
+        help="求解配方组 JSON(enddata analysis recipe --json 的输出;'-'=stdin),"
+             "据此推导机器占用并做容量校验",
+    )
+    machine_p.add_argument(
+        "--alloc", action="append", default=[], metavar="SPEC",
+        help="预分配,可多次:机器=配方:占空比[+…](一条=一台实例)、"
+             "气体散布机=N、热能池=燃料[:N];占空比支持 0.5、1/2、50%",
+    )
+    machine_p.add_argument(
+        "--mpv", type=int, default=machine_map.MACHINES_PER_VAPORIZER, metavar="N",
+        help=f"一台散布机覆盖的同环境设备数(默认 {machine_map.MACHINES_PER_VAPORIZER})",
+    )
 
     idm = sub.add_parser(
         "idmap",
@@ -184,6 +205,8 @@ def main(argv=None) -> None:
         elif args.analysis_target == "recipe":
             recipe_calc.main(args.item, args.qty, args.have, args.json,
                              args.recipe, args.solver, args.byproducts)
+        elif args.analysis_target == "machine":
+            machine_map.main(args.solve, args.alloc, args.mpv)
         return
 
     # idmap 域

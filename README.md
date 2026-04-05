@@ -46,6 +46,7 @@ poetry run enddata collection all                        # 依赖全部 collecti
 
 # 进阶分析:基于 data/ 数据集二次计算,产物入 data/analysis/ 与 reports/
 poetry run enddata analysis team                         # 配队分析:技能/天赋/潜能的需求与产出资源解析
+poetry run enddata analysis machine                       # 配方 → 机器映射:机器清单/明细 + 散布机·热能池·维持容量警告(不求解)→ reports/machine-map.md
 
 # id 关联映射:扫描 rmxlinux 源,按循环 LCS 反统一归纳跨表 id 匹配规则(产物入 data/id_map/)
 poetry run enddata idmap build                           # 重建映射产物(全量约 3 分钟;离线只读本地克隆)
