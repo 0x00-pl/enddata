@@ -177,6 +177,57 @@ def test_parse_solve_edges():
             mm.parse_solve(bad)
 
 
+# ---------------------------------------------------------------- 端到端
+def test_battery_e2e():
+    """端到端:中容武陵电池(item_proc_battery_5)60/min 配方求解 → 机器分配。
+
+    全链对拍:recipe_calc 真实求解 → to_dict JSON → parse_solve 接入 →
+    check_capacity 推导。覆盖:配方链(11 条机器配方,电池本体在封装机)、
+    单配方机器两口径一致、反应池/扩容反应池槽位摊薄、转化机维持超上限、
+    整台全额功耗,以及用产物自身作热能池燃料的供电校验与 --alloc 叠加。
+    """
+    tid, _ = resolve_item("中容武陵电池")
+    assert tid == "item_proc_battery_5"
+    res = compute(tid, Fraction(60))
+    assert res.strict_ok
+    data = FlowGraph(recipes_by_id(), {tid: Fraction(60)}, res).to_dict(per_min=True)
+
+    # 配方计算:11 条机器配方;电池本体 60 次/min 在封装机,链路经粉碎/精炼/研磨等
+    solve = mm.parse_solve(json.dumps(data, ensure_ascii=False))
+    assert solve.per_min and len(solve.counts) == 11
+    assert solve.counts["tools_proc_battery_5_1"] == 60
+    assert not solve.skipped
+
+    # 机器分配:单配方/共机不摊薄的机器两口径一致,反应池按槽位摊薄
+    result = mm.check_capacity(solve, mm.Allocation())
+    by_mid = {r.group.machine_id: r for r in result.rows}
+    assert by_mid["tools_assebling_mc_1"].needed == 10          # 60/min × 10s ÷ 60
+    assert by_mid["furnance_1"].needed == 16                    # 6 + 10,两配方共机求和
+    assert by_mid["grinder_1"].needed == 104                    # 10 + 80 + 14(33.3% 不满速向上取整)
+    assert by_mid["transmuter_1"].needed == 20
+    assert by_mid["mix_pool_1"].needed == 4                     # Σ占空比 16 ÷ 5 槽
+    assert by_mid["mix_pool_1"].needed_solver == 16             # 求解器口径不做槽位摊薄
+    assert by_mid["mix_pool_2"].needed == 2                     # Σ占空比 10 ÷ 8 槽
+    assert not result.vapor_need                                # 该链路无 gasEnv 配方
+    assert any("超上限" in w and "120/min" in w for w in result.warnings)   # 20 台 × 6 > 30
+    if mm.machine_power():
+        assert result.power_demand == 4400                      # 16×5+10×20+104×5+20×50+4×50
+                                                                # +4×50+2×100+40×50
+
+    # 供电:烧产物自身(中容武陵电池 ×2 = 6400)覆盖 4400,不足告警消失
+    bank = mm.check_capacity(solve, mm.parse_alloc(["热能池=item_proc_battery_5:2"]))
+    assert bank.supply == 6400
+    assert not any("供电不足" in w for w in bank.warnings)
+    if mm._fuel_source_table():
+        assert any("中容武陵电池" in c and "3/min" in c for c in bank.consumption)  # 2 × 60/40
+
+    # --alloc 叠加:再手工分配 1 台封装机(100% 占空比)→ 需 11 台、已配 1 台
+    mixed = mm.check_capacity(solve, mm.parse_alloc(["封装机=tools_proc_battery_5_1:1.0"]))
+    row = {r.group.machine_id: r for r in mixed.rows}["tools_assebling_mc_1"]
+    assert row.needed == 11 and row.owned == 1
+    assert any("封装机" in w and "缺 10 台" in w for w in mixed.warnings)
+
+
 # ---------------------------------------------------------------- 容量校验
 def test_overload_and_shortage():
     """过载(Σ占空比 > 并发)/ 台数不足 / 散布机不足 / 占用按整台全额计功耗。"""
