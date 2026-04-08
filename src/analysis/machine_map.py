@@ -25,16 +25,18 @@
     气体环境   gasEnv≠0 的配方需气体散布机供气(GAS_ENV_NAMES:惰气→
                稳定、水蒸气→湿润、酸气→酸性、息壤气→息壤);一台散布机
                6/min、最多覆盖 4 台同环境设备(JamboChen sustain-constants
-               口径:13×13 光环最佳填充;--mpv 可调)→ 需求 =
-               ceil(同环境设备台数 ÷ mpv),不足即警告
+               口径;--mpv 可调)。**散布机台数不求解,以 --alloc 手动输入
+               为准**:模块只报各环境设备台数的事实,输入台数后按覆盖率
+               校验,不足即警告
     维持气体   转化机运行需持续通入息壤系气体 6/min/台、上限 30
                (recipe_calc.MACHINE_UPKEEP;数据集侧 machineConsume 佐证)
     供电警告   热能池(power_station_1)燃料口径(JamboChen Thermal
-               Bank):供给 = Σ 燃料 fuel.power × 台数,
-               FactoryPowerStationTable.powerProvide=150 不采用(仅注记);
-               需求 = Σ 占用台数 × powerConsume(整台全额)。机器功耗读
-               rmxlinux 原始表 FactoryBuildingTable(与 JamboChen 人工
-               精校逐台一致)——analysis 层对 sources/ 的例外只读,仅此
+               Bank):**台数同样不求解,以 --alloc 手动输入**,供给 =
+               Σ 燃料 fuel.power × 台数,与需求 Σ 占用台数 × powerConsume
+               (整台全额)比较,不足即警告;
+               FactoryPowerStationTable.powerProvide=150 不采用(仅注记)。
+               机器功耗读 rmxlinux 原始表 FactoryBuildingTable(与 JamboChen
+               人工精校逐台一致)——analysis 层对 sources/ 的例外只读,仅此
                警告用途;sources/ 未克隆时降级「功耗未建模」,不硬编数值。
                燃料燃烧消耗 = 60/progressRound 件/min/台(仅 sources 可得);
                燃料/环境气体/维持气体一律计入消耗侧
@@ -399,9 +401,9 @@ class CapacityResult:
 
     estimate: bool                      # 全量估算模式(无 --solve 且无机器实例)
     rows: list[MachineRow]              # 全部机器(渲染时过滤零占用的行)
-    vapor_need: dict[int, int]          # 气体环境 → 需散布机台数
+    env_devices: dict[int, int]         # 气体环境 → 需供气的设备台数(事实;台数不求解)
     power_demand: int | None            # Σ占用×功耗(功耗未建模为 None)
-    supply: int                         # Σ燃料功率×热能池台数
+    supply: int                         # Σ燃料功率×热能池台数(手动输入)
     warnings: list[str]                 # ⚠ 警告(不足/过载/超上限)
     notes: list[str]                    # 需求估算与口径说明
     consumption: list[str]              # 消耗侧清单(燃料/环境气体/维持气体)
@@ -486,7 +488,7 @@ def check_capacity(solve: SolveInput | None, alloc: Allocation,
                                occupied))
     row_by_mid = {r.group.machine_id: r for r in rows}
 
-    # 气体环境设备(按占用台数计,保守)→ 散布机需求
+    # 气体环境设备(按占用台数计,保守)——散布机台数不求解,以 --alloc 手动输入为准
     env_devices: dict[int, list[tuple[str, int]]] = {}
     for row in rows:
         if not row.occupied:
@@ -502,23 +504,24 @@ def check_capacity(solve: SolveInput | None, alloc: Allocation,
         envs -= {0}
         for e in envs:
             env_devices.setdefault(e, []).append((row.group.name, row.occupied))
-    vapor_need: dict[int, int] = {}
-    for e, devs in sorted(env_devices.items()):
-        vapor_need[e] = math.ceil(sum(n for _, n in devs) / mpv)
-    if vapor_need:
-        detail = "、".join(f"{GAS_ENV_NAMES[e]} {n} 台" for e, n in sorted(vapor_need.items()))
-        devices = "、".join(f"{nm}×{n}" for devs in env_devices.values() for nm, n in devs)
-        if alloc.vaporizers < sum(vapor_need.values()) and (alloc.vaporizers or not estimate):
-            warnings.append(f"⚠ {VAPORIZER_NAME}不足:需 {sum(vapor_need.values())} 台({detail};"
-                            f"设备 {devices};每台最多覆盖 {mpv} 台同环境设备),"
-                            f"已配 {alloc.vaporizers} 台")
+    env_count = {e: sum(n for _, n in devs) for e, devs in env_devices.items()}
+    env_desc = "、".join(f"{GAS_ENV_NAMES[e]} {n} 台" for e, n in sorted(env_count.items()))
+    need_total = sum(math.ceil(c / mpv) for c in env_count.values())
+    if env_count:
+        if alloc.vaporizers:
+            if alloc.vaporizers < need_total:
+                warnings.append(f"⚠ {VAPORIZER_NAME}覆盖不足:{env_desc};每台最多覆盖 {mpv} 台"
+                                f"同环境设备(--mpv),已配 {alloc.vaporizers} 台,至少需 {need_total} 台")
+            else:
+                notes.append(f"{VAPORIZER_NAME}已配 {alloc.vaporizers} 台,覆盖充足({env_desc})")
         else:
-            extra = f",已配 {alloc.vaporizers} 台,覆盖充足" if alloc.vaporizers else ""
-            notes.append(f"{VAPORIZER_NAME}需求 {sum(vapor_need.values())} 台({detail};设备 {devices}){extra}")
+            notes.append(f"环境设备:{env_desc};{VAPORIZER_NAME}台数以 --alloc 手动输入为准"
+                         f"(每台最多覆盖 {mpv} 台同环境设备,供气 6/min×台)")
     elif alloc.vaporizers:
         notes.append(f"{VAPORIZER_NAME}已配 {alloc.vaporizers} 台(当前无气体环境需求)")
 
-    # 供电(燃料口径):需求 = Σ占用×功耗(整台全额),供给 = Σ燃料功率×台数
+    # 供电(燃料口径):需求 = Σ占用×功耗(整台全额);热能池台数同样不求解,
+    # 供给 = 手动输入台数 × 燃料功率,与需求比较
     power_demand = (sum(power.get(r.group.machine_id, 0) * r.occupied for r in rows)
                     if power else None)
     supply = sum(f["power"] * n for f, n in
@@ -532,10 +535,8 @@ def check_capacity(solve: SolveInput | None, alloc: Allocation,
                 notes.append(f"{POWER_STATION_NAME}供电 {supply} ≥ 需求 {power_demand}"
                              f"(余量 {supply - power_demand})")
         elif power_demand:
-            fuels = sorted(fuel_catalog().items(), key=lambda kv: kv[1]["power"])
-            per = "、".join(f"{v['name']} {math.ceil(power_demand / v['power'])} 台"
-                            for _, v in fuels)
-            notes.append(f"供电需求 {power_demand}(Σ占用×功耗):按燃料需热能池 {per}")
+            notes.append(f"供电需求 {power_demand}(Σ占用×功耗);{POWER_STATION_NAME}台数以 "
+                         f"--alloc 手动输入为准(供给 = Σ 燃料功率 × 台数)")
     elif alloc.banks:
         notes.append("机器功耗未建模(sources/ 未克隆),热能池供电无法校验")
 
@@ -551,10 +552,12 @@ def check_capacity(solve: SolveInput | None, alloc: Allocation,
         if upkeep_rate > UPKEEP_RATE_CAP:
             warnings.append(f"⚠ 转化机供气超上限:{name_of(gas)} {upkeep_rate}/min > {UPKEEP_RATE_CAP}"
                             f"(consumeRateUpperLimit;{trow.occupied} 台 × 6/min,超限口径按封顶计)")
-    for e, vn in sorted(vapor_need.items()):
-        if pair := GAS_ENV_PROVIDERS.get(e):
-            consumption.append(f"{GAS_ENV_NAMES[e]}环境供气 {name_of(pair[0])} "
-                               f"{int(GAS_ENV_RATE) * vn}/min({vn} 台{VAPORIZER_NAME})")
+    if env_count and alloc.vaporizers and alloc.vaporizers >= need_total:
+        for e in sorted(env_count):
+            if pair := GAS_ENV_PROVIDERS.get(e):
+                ve = math.ceil(env_count[e] / mpv)     # 最小可行分配,仅供消耗侧列示
+                consumption.append(f"{GAS_ENV_NAMES[e]}供气 {name_of(pair[0])} "
+                                   f"{int(GAS_ENV_RATE) * ve}/min({ve} 台{VAPORIZER_NAME},最小分配)")
     for fid, cnt in sorted(alloc.banks.items()):
         info = fuel_catalog()[fid]
         if info["burn_sec"]:
@@ -573,7 +576,7 @@ def check_capacity(solve: SolveInput | None, alloc: Allocation,
             names = "、".join(_recipe_label(catalog[rid]) for rid in solve.skipped)
             notes.append(f"跳过 {len(solve.skipped)} 条手工/飞船配方(无机器占用):{names}")
 
-    return CapacityResult(estimate=estimate, rows=rows, vapor_need=vapor_need,
+    return CapacityResult(estimate=estimate, rows=rows, env_devices=env_count,
                           power_demand=power_demand, supply=supply,
                           warnings=warnings, notes=notes, consumption=consumption)
 
@@ -631,8 +634,9 @@ def build_report(solve: SolveInput | None, alloc: Allocation, result: CapacityRe
                      "与 JamboChen 人工精校逐台一致)")
     else:
         lines.append("- 机器功耗未建模(sources/ 未克隆,数据集中无机器功耗字段;不硬编数值)")
-    lines.append(f"- 供电与环境**只警告不求解**;一台{VAPORIZER_NAME}最多覆盖 {mpv} 台"
-                 "同环境设备(--mpv 可调)")
+    lines.append(f"- 供电与环境**只警告不求解**;散布机/热能池台数不做推导,"
+                 f"以 --alloc 手动输入为准(一台{VAPORIZER_NAME}最多覆盖 {mpv} 台"
+                 "同环境设备,--mpv 可调)")
     lines += [
         "",
         "口径:",
@@ -641,7 +645,7 @@ def build_report(solve: SolveInput | None, alloc: Allocation, result: CapacityRe
         + "可并发(槽位为玩家口径,源表无字段);不满速沿用求解器口径——"
           "功耗/维持/覆盖按整台全额,不按占空比折减",
         "- 手工/飞船无 machineId,归入伪设施列于清单后(飞船 ingredients 恒空 = 定时产出)",
-        "- 供电:热能池燃料口径(供给 = Σ 燃料 fuel.power × 台数;"
+        "- 供电:热能池燃料口径(台数以 --alloc 手动输入,供给 = Σ 燃料 fuel.power × 台数;"
           "FactoryPowerStationTable.powerProvide=150 不采用);燃料/环境气体/维持气体计入消耗侧",
         "- 明确不做:电力/环境求解、机器数量上限约束、求解器改动(todo 另行跟踪)",
         "",

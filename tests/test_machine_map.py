@@ -208,7 +208,7 @@ def test_battery_e2e():
     assert by_mid["mix_pool_1"].needed == 4                     # Σ占空比 16 ÷ 5 槽
     assert by_mid["mix_pool_1"].needed_solver == 16             # 求解器口径不做槽位摊薄
     assert by_mid["mix_pool_2"].needed == 2                     # Σ占空比 10 ÷ 8 槽
-    assert not result.vapor_need                                # 该链路无 gasEnv 配方
+    assert not result.env_devices                                # 该链路无 gasEnv 配方
     assert any("超上限" in w and "120/min" in w for w in result.warnings)   # 20 台 × 6 > 30
     if mm.machine_power():
         assert result.power_demand == 4400                      # 16×5+10×20+104×5+20×50+4×50
@@ -230,26 +230,43 @@ def test_battery_e2e():
 
 # ---------------------------------------------------------------- 容量校验
 def test_overload_and_shortage():
-    """过载(Σ占空比 > 并发)/ 台数不足 / 散布机不足 / 占用按整台全额计功耗。"""
+    """过载(Σ占空比 > 并发)/ 台数不足 / 环境设备事实 / 占用按整台全额计功耗。
+
+    散布机台数不求解:未手动输入时只报环境设备事实、不告警;输入 1 台且
+    --mpv 1 覆盖不了 2 台设备才告警。
+    """
     result = mm.check_capacity(None, mm.parse_alloc([
         "天有洪炉=xiranite_oven_xiranite_powder_2:1.0+xiranite_oven_xiranite_powder_1:1.0"]))
     assert any("机器过载" in w for w in result.warnings)
     assert any("负载需 2 台" in w for w in result.warnings)
-    assert any("散布机不足" in w for w in result.warnings)      # 稳定环境设备 2 台,未配
-    assert result.vapor_need == {1: 1}                          # ceil(2 ÷ 4)
+    assert result.env_devices == {1: 2}                         # 稳定环境设备 2 台(事实)
+    assert not any("散布机" in w for w in result.warnings)      # 未手动输入 → 不判足缺
+    assert any("环境设备" in n and "手动输入" in n for n in result.notes)
     if mm.machine_power():
         assert result.power_demand == 100                       # 占用 2 台 × 50,整台全额
+    short = mm.check_capacity(None, mm.parse_alloc([
+        "天有洪炉=xiranite_oven_xiranite_powder_2:1.0+xiranite_oven_xiranite_powder_1:1.0",
+        "气体散布机=1"]), mpv=1)
+    assert any("覆盖不足" in w and "至少需 2 台" in w for w in short.warnings)
 
 
-def test_vaporizer_coverage_and_mpv():
-    """--mpv 覆盖率:稳定环境设备 5 台 → mpv=4 需 2 台、mpv=5 需 1 台;配足不告警。"""
+def test_vaporizer_manual_coverage():
+    """散布机台数手动输入、不做需求求解:5 台稳定环境设备,--mpv 4 下已配
+    1 台覆盖不足告警、2 台充足;--mpv 5 时 1 台即够;充足时消耗侧按最小分配列供气。"""
     specs = ["天有洪炉=xiranite_oven_xiranite_powder_2:1.0"] * 3 + [
         "提纯机=liquid_purifier_gas_copper_enr_2:1.0",
         "气体反应炉=gas_reactor_activity_copper_poly_gas_1:1.0"]
-    assert mm.check_capacity(None, mm.parse_alloc(specs), mpv=4).vapor_need == {1: 2}
-    assert mm.check_capacity(None, mm.parse_alloc(specs), mpv=5).vapor_need == {1: 1}
+    facts = mm.check_capacity(None, mm.parse_alloc(specs))
+    assert facts.env_devices == {1: 5}
+    assert not any("散布机" in w for w in facts.warnings)       # 无输入不告警
+    short = mm.check_capacity(None, mm.parse_alloc([*specs, "气体散布机=1"]), mpv=4)
+    assert any("覆盖不足" in w for w in short.warnings)
     ok = mm.check_capacity(None, mm.parse_alloc([*specs, "气体散布机=2"]), mpv=4)
-    assert not any("散布机不足" in w for w in ok.warnings)
+    assert not any("散布机" in w for w in ok.warnings)
+    assert any("覆盖充足" in n for n in ok.notes)
+    assert any("稳定环境供气" in c and "12/min" in c for c in ok.consumption)   # 2 台 × 6
+    wide = mm.check_capacity(None, mm.parse_alloc([*specs, "气体散布机=1"]), mpv=5)
+    assert not any("散布机" in w for w in wide.warnings)
 
 
 def test_pool_slot_dilution():
@@ -294,12 +311,15 @@ def test_full_machine_rate():
 
 
 def test_estimate_mode():
-    """全量估算(无 --solve/--alloc):18 台各 1,散布机 2 台、功耗 590,只列需求不告警。"""
+    """全量估算(无 --solve/--alloc):18 台各 1,只列需求事实不判不足——
+    环境设备 3+1 台、功耗 590;不输出「需散布机/按燃料需热能池 N 台」的求解估算。"""
     result = mm.check_capacity(None, mm.Allocation())
     assert result.estimate
     assert all(r.owned == 1 and r.occupied == 1 for r in result.rows)
-    assert result.vapor_need == {1: 1, 3: 1}       # 稳定 3 台设备、酸性 1 台
+    assert result.env_devices == {1: 3, 3: 1}       # 稳定 3 台设备、酸性 1 台(事实)
     assert not result.warnings
+    assert any("环境设备" in n for n in result.notes)
+    assert not any("至少需" in n or "按燃料需" in n for n in result.notes)   # 台数不求解
     if mm.machine_power():
         assert result.power_demand == 590
         assert any("供电需求 590" in n for n in result.notes)
