@@ -10,13 +10,27 @@
 from __future__ import annotations
 
 import json
+import math
 from fractions import Fraction
 
 import pytest
 
 from analysis import machine_map as mm
-from analysis.recipe_calc import FlowGraph, compute, recipes_by_id, resolve_item
+from analysis.recipe_calc import load_recipes, resolve_item
+from analysis.solvers import SolveRequest, SolveResult
+from analysis.solvers.z3 import Z3Solver
 from tools.datasource import FetchError
+
+
+def _solve_crafts_json(targets: dict[str, Fraction],
+                       per_min: bool = True) -> tuple[SolveResult, str]:
+    """SolveRequest 直驱求解器(不经 FlowGraph 渲染层),返回(平面解,
+    machine_map 约定的最小求解 JSON:target.per_min + crafts[].exact)。"""
+    res = Z3Solver(load_recipes()).solve(SolveRequest(targets=targets))
+    payload = {"target": {"per_min": per_min},
+               "crafts": [{"recipe": rid, "exact": str(n)}
+                          for rid, n in sorted(res.crafts.items())]}
+    return res, json.dumps(payload, ensure_ascii=False)
 
 
 def _sources_present() -> bool:
@@ -138,25 +152,27 @@ def test_parse_alloc_errors():
 
 # ---------------------------------------------------------------- 求解接入
 def test_solve_roundtrip():
-    """真实求解 JSON 接入:推导台数与求解器 machines[] 逐台一致;单配方机器两口径相同。"""
+    """真实求解 JSON 接入:推导台数与求解器口径(Σ per-recipe ceil)逐台一致;
+    单配方机器两口径相同。"""
     tid, _ = resolve_item("分离芯")
-    res = compute(tid, Fraction(60))
-    data = FlowGraph(recipes_by_id(), {tid: Fraction(60)}, res).to_dict(per_min=True)
-    solve = mm.parse_solve(json.dumps(data, ensure_ascii=False))
+    res, text = _solve_crafts_json({tid: Fraction(60)})
+    solve = mm.parse_solve(text)
     assert solve.per_min
     assert solve.counts and all(
         mm.recipe_catalog()[r]["station"] == "machine" for r in solve.counts)
 
     result = mm.check_capacity(solve, mm.Allocation())
-    name_to_id = {g.name: mid for mid, g in mm.machine_groups().items()}
-    solver_by_mid: dict[str, int] = {}
-    for m in data["machines"]:
-        if "recipe" in m:                                   # 末尾的散布机条目无 recipe
-            mid = name_to_id[m["machine"]]
-            solver_by_mid[mid] = solver_by_mid.get(mid, 0) + m["count"]
-    ours = {r.group.machine_id: r.needed_solver for r in result.rows if r.needed_solver}
-    assert ours == solver_by_mid
-    row = {r.group.machine_id: r for r in result.rows}["furnance_1"]
+    # 求解器口径对照:per-recipe ceil(速率 × 耗时 ÷ 60)按机器求和
+    expected: dict[str, int] = {}
+    for rid, n in res.crafts.items():
+        r = mm.recipe_catalog()[rid]
+        if r.get("station") == "machine" and r.get("craftTimeSec"):
+            mid = r["machineId"]
+            expected[mid] = expected.get(mid, 0) + math.ceil(
+                n * Fraction(str(r["craftTimeSec"])) / 60)
+    ours = {row.group.machine_id: row.needed_solver for row in result.rows if row.needed_solver}
+    assert ours == expected
+    row = {row.group.machine_id: row for row in result.rows}["furnance_1"]
     assert row.duty_total == Fraction(2)                    # 60/min × 2s ÷ 60
     assert row.needed == row.needed_solver                  # 单配方机器:两口径一致
 
@@ -188,12 +204,11 @@ def test_battery_e2e():
     """
     tid, _ = resolve_item("中容武陵电池")
     assert tid == "item_proc_battery_5"
-    res = compute(tid, Fraction(60))
+    res, text = _solve_crafts_json({tid: Fraction(60)})
     assert res.strict_ok
-    data = FlowGraph(recipes_by_id(), {tid: Fraction(60)}, res).to_dict(per_min=True)
 
     # 配方计算:11 条机器配方;电池本体 60 次/min 在封装机,链路经粉碎/精炼/研磨等
-    solve = mm.parse_solve(json.dumps(data, ensure_ascii=False))
+    solve = mm.parse_solve(text)
     assert solve.per_min and len(solve.counts) == 11
     assert solve.counts["tools_proc_battery_5_1"] == 60
     assert not solve.skipped
