@@ -364,3 +364,4 @@ def test_main_writes_report(capsys):
     mm.main(allocs=["热能池=item_proc_battery_3"])
     out = capsys.readouterr().out
     assert "machine-map.md" in out
+    mm.main()      # 恢复默认(无参)基准报告,pytest 不在入库版本上留浮动改动

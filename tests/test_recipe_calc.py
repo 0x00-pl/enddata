@@ -6,8 +6,9 @@
 建点+单入单出收缩)、渲染分节、JSON 输出、总览报告、守恒抽样不变量。
 
 求解器只返回平面解(SolveResult:crafts + strict_ok);FlowGraph 由平面解
-构造产出链路图,leaves/byproducts/materials/machines 等合计与
-outline/mermaid/summary/to_dict 渲染均出自它。
+构造产出链路图,leaves/byproducts/materials 等合计与 outline/mermaid/
+summary/to_dict 渲染均出自它;台数/维持金额等求解口径推导为模块函数
+(machine_counts),不在渲染类内。
 
 运行:poetry run pytest tests/ -q
 """
@@ -22,6 +23,7 @@ from analysis.recipe_calc import (
     FlowGraph,
     compute,
     load_recipes,
+    machine_counts,
     parse_qty,
     produced_ids,
     recipes_by_id,
@@ -202,7 +204,7 @@ def test_rate_filter_core_60_per_min():
         "tools_proc_filter_core_2": Fraction(30),
     }
     assert chart.byproducts == {"item_liquid_sewage": Fraction(60)}
-    machines = {r.id: m for r, _, m in chart.machines()}
+    machines = {r.id: m for r, _, m in machine_counts(chart.recipes_by_id, chart.crafts)}
     assert machines["furnance_copper_nugget_1"] == 2        # 60×2s/60
     assert machines["tools_proc_filter_core_2"] == 1        # 30×2s/60
     assert sum(machines.values()) == 5
@@ -330,7 +332,7 @@ def test_upkeep_full_machine():
     chart = solve_chart("item_filter_core", 30)
     assert chart.crafts["liquid_transmuter_2_solid_xiranite_powder_1"] == Fraction(15)
     assert chart.leaves[("item_gas_xiranite", KIND_EXTERN)] == Fraction(21)
-    machines = {r.id: m for r, _, m in chart.machines()}
+    machines = {r.id: m for r, _, m in machine_counts(chart.recipes_by_id, chart.crafts)}
     assert machines["liquid_transmuter_2_solid_xiranite_powder_1"] == 1
 
 

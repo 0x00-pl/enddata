@@ -335,6 +335,33 @@ def compute(target: str, qty: Fraction,
         preferred=dict(pinned or {}), byproducts=byproducts))
 
 
+def _recipe_upkeep(r: Recipe, n: Fraction) -> tuple[str, Fraction] | None:
+    """(维持气体, 该配方维持通入量) = 6 × ceil(次数 × 耗时 ÷ 60)。
+
+    不满载也按整台全额计(与求解器的整型台数约束同式)。
+    """
+    if r.upkeep_gas is None or not r.require_time:
+        return None
+    busy = n * Fraction(str(r.require_time)) / 60
+    return r.upkeep_gas, GAS_ENV_RATE * math.ceil(busy)
+
+
+def machine_counts(catalog: dict[str, Recipe],
+                   crafts: Mapping[str, Fraction]) -> list[tuple[Recipe, Fraction, int]]:
+    """速率口径的设备需求:各配方 → (配方, 产量/分钟, 所需设施数)。
+
+    设施数 = ceil(产量每分钟 × 单次制造耗时秒 ÷ 60);无耗时数据(手工/飞船)
+    的配方不参与,调用方自行提示。求解口径的推导(_recipe_upkeep/本函数)
+    为模块函数,不放在 FlowGraph 渲染类内,展示与测试共用。
+    """
+    out = []
+    for rid, n in sorted(crafts.items()):
+        r = catalog[rid]
+        if r.require_time:
+            out.append((r, n, math.ceil(n * Fraction(str(r.require_time)) / 60)))
+    return out
+
+
 # ---------------------------------------------------------------- 展示
 def parse_qty(text: str) -> tuple[Fraction, bool]:
     """"6" / "1/2" / "0.5" / "60/min"(或 "/分钟")→ (数量, 是否每分钟速率)。
@@ -382,7 +409,8 @@ class FlowGraph:
         upkeep_in (维持气体, 配方) → 通入量,独立于原料边单独记账;
         edges / items / recipes   配方↔物品二部边,经"单入单出"收缩后只剩
                   分支点与端点(目标/源/汇节点保留)。
-    查询:materials() 原料聚合、machines() 设备折算、required_envs() 环境。
+    查询:materials() 原料聚合、required_envs() 环境。台数/维持金额等求解
+    口径推导(_recipe_upkeep / machine_counts)为模块函数,不在渲染类内。
     渲染:outline() 平铺清单、mermaid() 链路图、summary() 控制台摘要、
         to_dict() 机器可读输出。
     """
@@ -406,17 +434,6 @@ class FlowGraph:
         self._contract_pass_through()
 
     # -- 构造期推导 -----------------------------------------------------------
-    def _upkeep_amount(self, rid: str) -> tuple[str, Fraction] | None:
-        """(维持气体, 该配方维持通入量) = 6 × ceil(次数 × 耗时 ÷ 60)。
-
-        不满载也按整台全额计(与求解器的整型台数约束同式)。
-        """
-        r = self.recipes_by_id[rid]
-        if (gas := r.upkeep_gas) is None or not r.require_time:
-            return None
-        busy = self.crafts[rid] * Fraction(str(r.require_time)) / 60
-        return gas, GAS_ENV_RATE * math.ceil(busy)
-
     def _net_flows(self) -> dict[str, Fraction]:
         """各物品净流量 = Σ 制造次数 ×(产出 − 消耗 − 设施维持);与求解器守恒一致。"""
         flows: dict[str, Fraction] = {}
@@ -426,7 +443,7 @@ class FlowGraph:
                 flows[s.id] = flows.get(s.id, Fraction(0)) + n * s.count
             for s in r.require_items:
                 flows[s.id] = flows.get(s.id, Fraction(0)) - n * s.count
-            if (upkeep := self._upkeep_amount(rid)) is not None:
+            if (upkeep := _recipe_upkeep(r, n)) is not None:
                 gas_id, q = upkeep
                 flows[gas_id] = flows.get(gas_id, Fraction(0)) - q
         return flows
@@ -457,8 +474,8 @@ class FlowGraph:
         """维持输入边:(气体, 配方) → 通入量。独立于配方原料边(标"维持"),
         即使维持气体同时是配方原料(如固气转化机的息壤气)也分别画出。"""
         upkeep_in: dict[tuple[str, str], Fraction] = {}
-        for rid in self.crafts:
-            if (upkeep := self._upkeep_amount(rid)) is not None:
+        for rid, n in self.crafts.items():
+            if (upkeep := _recipe_upkeep(self.recipes_by_id[rid], n)) is not None:
                 gas_id, q = upkeep
                 if q > 0:
                     upkeep_in[(gas_id, rid)] = upkeep_in.get((gas_id, rid), Fraction(0)) + q
@@ -511,19 +528,6 @@ class FlowGraph:
         for (i, _k), v in self.leaves.items():
             out[i] = out.get(i, Fraction(0)) + v
         return dict(sorted(out.items(), key=lambda kv: -kv[1]))
-
-    def machines(self) -> list[tuple[Recipe, Fraction, int]]:
-        """速率口径的设备需求:各配方 → (配方, 产量/分钟, 所需设施数)。
-
-        设施数 = ceil(产量每分钟 × 单次制造耗时秒 ÷ 60);无耗时数据(手工/飞船)
-        的配方不参与,调用方自行提示。
-        """
-        out = []
-        for rid, n in sorted(self.crafts.items()):
-            r = self.recipes_by_id[rid]
-            if r.require_time:
-                out.append((r, n, math.ceil(n * Fraction(str(r.require_time)) / 60)))
-        return out
 
     def required_envs(self) -> list[tuple[str, list[str]]]:
         """链上配方要求的气体环境(非零)→ [环境名, [配方…]],稳定>湿润>酸性>息壤。"""
@@ -618,7 +622,7 @@ class FlowGraph:
             lines += craft_lines
         facilities = self._used_facilities()
         if per_min:
-            machines = self.machines()
+            machines = machine_counts(self.recipes_by_id, self.crafts)
             if machines:
                 lines.append("设备需求(设施数 = 产量每分钟 × 单次耗时 ÷ 60,向上取整):")
                 lines += [f"  {r.machine_name or r.station:<4} {r.id} ×{m} 台"
@@ -687,7 +691,7 @@ class FlowGraph:
             "mermaid": self.mermaid(),
             **({"machines": [{"recipe": r.id, "machine": r.machine_name,
                               "craft_time_sec": r.require_time, "count": m}
-                             for r, _, m in self.machines()]
+                             for r, _, m in machine_counts(self.recipes_by_id, self.crafts)]
                 + [{"machine": "气体散布机", "count": len(self._env_upkeep())}]
                 } if per_min else {}),
         }
