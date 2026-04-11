@@ -38,15 +38,15 @@ flowchart LR
 ```
 目标 分离芯 ×4
 分离芯 ×4
+   └─ 息壤气 ×8
    └─ 赤铜矿 ×4
    └─ 清水 ×4
-   └─ 息壤气 ×2 + 2/5
    └─ 惰气 ×2
 
 需求原料(精确用量 → 实备数量),4 项:
+  [外部投料] 息壤气          ×8          → 备料 8
   [最初用料] 赤铜矿          ×4          → 备料 4(赤铜矿矿点采集)
   [外部投料] 清水           ×4          → 备料 4
-  [外部投料] 息壤气          ×2 + 2/5    → 备料 3
   [最初用料] 惰气           ×2          → 备料 2(惰气矿点采集)
 产出:目标 分离芯 ×4;副产物 污水 ×4(← furnance_copper_nugget_1)
 制造步骤:
@@ -62,7 +62,7 @@ flowchart LR
   I_item_copper_ore(["赤铜矿 ×4"])
   I_item_filter_core(("分离芯<br/>目标 ×4"))
   I_item_gas_inert(["惰气 ×2"])
-  I_item_gas_xiranite[["息壤气 ×2 + 2/5"]]
+  I_item_gas_xiranite[["息壤气 ×8"]]
   I_item_liquid_sewage["污水"]
   I_item_liquid_water[["清水 ×4"]]
   R_furnance_copper_nugget_1["精炼炉<br/>furnance_copper_nugget_1"]
@@ -78,7 +78,7 @@ flowchart LR
   R_liquid_transmuter_2_solid_xiranite_powder_1 -->|"×2"| R_tools_proc_filter_core_2
   R_shaper_gas_copper_jar_1 -->|"×2"| R_tools_proc_filter_core_2
   R_tools_proc_filter_core_2 -->|"×4"| I_item_filter_core
-  I_item_gas_xiranite -->|"维持 ×2/5"| R_liquid_transmuter_2_solid_xiranite_powder_1
+  I_item_gas_xiranite -->|"维持 ×6"| R_liquid_transmuter_2_solid_xiranite_powder_1
 ```
 ```
 
