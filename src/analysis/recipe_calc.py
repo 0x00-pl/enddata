@@ -61,7 +61,7 @@ from typing import TYPE_CHECKING
 from tools.tables import DATA_DIR, REPORTS_DIR
 
 if TYPE_CHECKING:
-    from analysis.solvers import SolveResult
+    from analysis.solvers import SolveRequest, SolveResult
 
 RECIPE_DIR = DATA_DIR / "recipes"
 ITEMS_DIR = DATA_DIR / "items"
@@ -401,7 +401,8 @@ def _fmt_ceil(q: Fraction) -> str:
 class FlowGraph:
     """平面解 → 产出链路图:构造时一次建好图结构与各类合计,渲染共用。
 
-    构造(recipes_by_id, targets, SolveResult):
+    构造(recipes_by_id, SolveRequest, SolveResult;targets 取 request.targets,
+    不再单独传目标字典):
         flows     各物品净流量 = Σ 制造次数 ×(产出 − 消耗 − 设施维持);
         leaves    外部需求 (物品, 来源类型) → 数量(净缺口 + 环境维持供气);
         byproducts / byproduct_sources   副产物净产出及其首个产出配方
@@ -416,9 +417,9 @@ class FlowGraph:
     """
 
     def __init__(self, recipes_by_id: dict[str, Recipe],
-                 targets: Mapping[str, Fraction], result: SolveResult) -> None:
+                 request: SolveRequest, result: SolveResult) -> None:
         self.recipes_by_id = recipes_by_id
-        self.targets = dict(targets)
+        self.targets = dict(request.targets)
         self.crafts: Mapping[str, Fraction] = result.crafts
         self.strict_ok = result.strict_ok
         self.flows = self._net_flows()
@@ -717,16 +718,19 @@ def build_report(demos: list[tuple[str, Fraction, frozenset[str]]]) -> str:
                  "中间品天然可解;采集类资源(obtainWays 非空)允许外部供给")
     lines.append("")
 
+    from analysis.solvers import SolveRequest  # 惰性导入,避免与求解器实现的循环依赖
+    from analysis.solvers.z3 import Z3Solver
     for label, qty, provided in demos:
         target, _cands = resolve_item(label)
         if target is None:
             continue
-        res = compute(target, qty, provided)
+        request = SolveRequest(targets={target: qty}, available=provided)
+        res = Z3Solver(load_recipes()).solve(request)
         lines.append(f"## 示例:{name_of(target)} ×{_fmt_qty(qty)}"
                      + (f"(--have {','.join(sorted(provided))})" if provided else ""))
         lines.append("")
         lines.append("```")
-        lines.append(FlowGraph(recipes_by_id(), {target: qty}, res).summary(name_of(target)))
+        lines.append(FlowGraph(recipes_by_id(), request, res).summary(name_of(target)))
         lines.append("```")
         lines.append("")
     return "\n".join(lines)
@@ -800,11 +804,11 @@ def main(item: str | None = None, qty: str = "1", have: str = "",
     except ValueError as e:
         sys.exit(str(e))
 
-    result = solver_cls(load_recipes()).solve(SolveRequest(
-        targets={target: amount},
-        available=provided,
-        preferred=pinned, byproducts=byproducts))
-    chart = FlowGraph(rbi, {target: amount}, result)
+    request = SolveRequest(targets={target: amount},
+                           available=provided,
+                           preferred=pinned, byproducts=byproducts)
+    result = solver_cls(load_recipes()).solve(request)
+    chart = FlowGraph(rbi, request, result)
     if as_json:
         print(json.dumps(chart.to_dict(per_min), ensure_ascii=False, indent=2))
     else:
