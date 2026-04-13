@@ -11,7 +11,7 @@
     enddata analysis team                       # 配队分析:技能/天赋/潜能的需求与产出资源解析
     enddata analysis recipe 铁制零件 10         # 配方用料倒推(z3 求解):产物 → 原料清单
     enddata analysis machine                   # 配方 → 机器映射:机器清单/明细 + 供电与环境容量警告(不求解)
-    enddata analysis machine --solve s.json    # 接入 recipe --json 求解配方组,推导机器占用并校验容量
+    enddata analysis machine --solve s.json    # 接入 recipe --solve-out 的 SolveResult JSON,推导占用并校验容量
     enddata idmap build                         # 扫描 rmxlinux 源,重建 data/id_map/ 关联规则产物
     enddata idmap relate <file#path>            # 按定位符返回同组定位符列表(path 列表)
     enddata version --record
@@ -159,6 +159,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true",
         help="以 JSON 输出机器可读结果(展开树 + 用料合计 + 制造步骤)",
     )
+    recipe_p.add_argument(
+        "--solve-out", default=None, metavar="FILE",
+        help="把求解平面解(SolveResult)序列化为 JSON 写入文件,"
+             "供 enddata analysis machine --solve 接入(与 --json 显示输出独立)",
+    )
     machine_p = ana_sub.add_parser(
         "machine",
         help="配方 → 机器映射:机器清单/配方明细 + 散布机·热能池·维持容量警告"
@@ -166,8 +171,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     machine_p.add_argument(
         "--solve", default=None, metavar="FILE",
-        help="求解配方组 JSON(enddata analysis recipe --json 的输出;'-'=stdin),"
-             "据此推导机器占用并做容量校验",
+        help="求解平面解 SolveResult JSON(recipe --solve-out 产出或 SolveResult.to_json();"
+             "'-'=stdin),据此推导机器占用并做容量校验",
+    )
+    machine_p.add_argument(
+        "--total", action="store_true",
+        help="按有限总量口径解读平面解(默认速率 次/min 口径,容量分析需稳态)",
     )
     machine_p.add_argument(
         "--alloc", action="append", default=[], metavar="SPEC",
@@ -204,9 +213,9 @@ def main(argv=None) -> None:
             gacha.main(args.version, args.plot, args.method)
         elif args.analysis_target == "recipe":
             recipe_calc.main(args.item, args.qty, args.have, args.json,
-                             args.recipe, args.solver, args.byproducts)
+                             args.recipe, args.solver, args.byproducts, args.solve_out)
         elif args.analysis_target == "machine":
-            machine_map.main(args.solve, args.alloc, args.mpv)
+            machine_map.main(args.solve, args.alloc, args.mpv, per_min=not args.total)
         return
 
     # idmap 域

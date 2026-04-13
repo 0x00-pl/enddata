@@ -1,8 +1,10 @@
-"""machine_map 测试:映射分组 / 求解接入 / 占用推导 / 容量校验 / 报告生成。
+"""machine_map 测试:映射分组 / MachineMap(SolveResult 直入)/ 平面解序列化 /
+占用推导 / 容量校验 / 报告生成。
 
 集成式测试,直读真实数据集 data/recipes(缺失即失败——仓库既定口径);
-求解接入用 recipe_calc 真实求解生成的 JSON 对拍,另以手写最小 JSON 覆盖
-边界与报错。功耗相关断言按 sources/ 是否在场分支(缺克隆时降级未建模)。
+求解接入以 SolveRequest 直驱 Z3Solver 得到平面解,经 MachineMap 类接口
+消费;跨进程传输用 SolveResult.to_json/from_json(recipe --solve-out 产出)。
+功耗相关断言按 sources/ 是否在场分支(缺克隆时降级未建模)。
 
 运行:poetry run pytest tests/test_machine_map.py -q
 """
@@ -22,15 +24,9 @@ from analysis.solvers.z3 import Z3Solver
 from tools.datasource import FetchError
 
 
-def _solve_crafts_json(targets: dict[str, Fraction],
-                       per_min: bool = True) -> tuple[SolveResult, str]:
-    """SolveRequest 直驱求解器(不经 FlowGraph 渲染层),返回(平面解,
-    machine_map 约定的最小求解 JSON:target.per_min + crafts[].exact)。"""
-    res = Z3Solver(load_recipes()).solve(SolveRequest(targets=targets))
-    payload = {"target": {"per_min": per_min},
-               "crafts": [{"recipe": rid, "exact": str(n)}
-                          for rid, n in sorted(res.crafts.items())]}
-    return res, json.dumps(payload, ensure_ascii=False)
+def _solve(targets: dict[str, Fraction]) -> SolveResult:
+    """SolveRequest 直驱求解器(不经 FlowGraph 渲染层),返回平面解。"""
+    return Z3Solver(load_recipes()).solve(SolveRequest(targets=targets))
 
 
 def _sources_present() -> bool:
@@ -150,18 +146,57 @@ def test_parse_alloc_errors():
             mm.parse_alloc([bad])
 
 
-# ---------------------------------------------------------------- 求解接入
+# ---------------------------------------------------------------- 求解接入与序列化
+def test_solve_result_json():
+    """SolveResult JSON 往返:分数精确、crafts 按 id 排序;坏输入 ValueError。"""
+    res = SolveResult(crafts={"b": Fraction(1, 3), "a": Fraction(60)}, strict_ok=True)
+    assert json.loads(res.to_json()) == {"strict_ok": True,
+                                         "crafts": {"a": "60", "b": "1/3"}}
+    assert SolveResult.from_json(res.to_json()) == res
+    for bad in ["not json", "{}", '{"crafts": []}',
+                '{"crafts": {"r": "x"}, "strict_ok": true}']:
+        with pytest.raises(ValueError):
+            SolveResult.from_json(bad)
+
+
+def test_solve_input_edges():
+    """MachineMap 直入平面解:有限总量口径 / 手工配方跳过 / 未知配方报错。"""
+    res = SolveResult(crafts={"furnance_iron_nugget_1": Fraction(10),
+                              "item_device_xiranite_nexus_3": Fraction(1)}, strict_ok=True)
+    view = mm.MachineMap(result=res, per_min=False)
+    assert view.counts == {"furnance_iron_nugget_1": Fraction(10)}   # 只留机器配方
+    assert view.skipped == ("item_device_xiranite_nexus_3",)         # 手工配方跳过
+    static = view.check()
+    assert any("有限总量口径" in n for n in static.notes)
+    assert any("跳过 1 条手工/飞船配方" in n for n in static.notes)
+    with pytest.raises(SystemExit):
+        mm.MachineMap(result=SolveResult(crafts={"nope": Fraction(1)}, strict_ok=True))
+
+
+def test_solve_transport_e2e(tmp_path, capsys):
+    """跨进程链路:recipe --solve-out 产出 SolveResult JSON → load_solve 读回。"""
+    from analysis import recipe_calc
+    out = tmp_path / "solve.json"
+    recipe_calc.main(item="分离芯", qty="60/min", solve_out=str(out))
+    assert "SolveResult JSON" in capsys.readouterr().out
+    view = mm.load_solve(str(out))
+    assert view.result is not None and view.result.strict_ok
+    assert "tools_proc_filter_core_2" in view.counts
+    assert any("机器需求" in n for n in view.check().notes)
+    with pytest.raises(SystemExit):
+        mm.load_solve(str(tmp_path / "none.json"))
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"target": {"per_min": true}, "crafts": []}', encoding="utf-8")
+    with pytest.raises(SystemExit):        # 旧版 to_dict 子集格式已弃用
+        mm.load_solve(str(bad))
+
+
 def test_solve_roundtrip():
-    """真实求解 JSON 接入:推导台数与求解器口径(Σ per-recipe ceil)逐台一致;
+    """SolveResult 直入:推导台数与求解器口径(Σ per-recipe ceil)逐台一致;
     单配方机器两口径相同。"""
     tid, _ = resolve_item("分离芯")
-    res, text = _solve_crafts_json({tid: Fraction(60)})
-    solve = mm.parse_solve(text)
-    assert solve.per_min
-    assert solve.counts and all(
-        mm.recipe_catalog()[r]["station"] == "machine" for r in solve.counts)
-
-    result = mm.check_capacity(solve, mm.Allocation())
+    res = _solve({tid: Fraction(60)})
+    result = mm.MachineMap(result=res).check()          # per_min 默认速率口径
     # 求解器口径对照:per-recipe ceil(速率 × 耗时 ÷ 60)按机器求和
     expected: dict[str, int] = {}
     for rid, n in res.crafts.items():
@@ -177,44 +212,28 @@ def test_solve_roundtrip():
     assert row.needed == row.needed_solver                  # 单配方机器:两口径一致
 
 
-def test_parse_solve_edges():
-    """有限总量口径 / 手工配方跳过 / 非法 JSON、缺 crafts、未知配方、坏分数报错。"""
-    static = {"target": {"per_min": False},
-              "crafts": [{"recipe": "furnance_iron_nugget_1", "exact": "10"},
-                         {"recipe": "item_device_xiranite_nexus_3", "exact": "1"}]}
-    solve = mm.parse_solve(json.dumps(static))
-    assert not solve.per_min
-    assert solve.counts == {"furnance_iron_nugget_1": Fraction(10)}
-    assert solve.skipped == ("item_device_xiranite_nexus_3",)     # 手工配方不计机器占用
-    for bad in ["not json", "{}", '{"crafts": []}',
-                '{"crafts": [{"recipe": "nope", "exact": "1"}]}',
-                '{"crafts": [{"recipe": "furnance_iron_nugget_1", "exact": "x"}]}']:
-        with pytest.raises(SystemExit):
-            mm.parse_solve(bad)
-
-
 # ---------------------------------------------------------------- 端到端
 def test_battery_e2e():
     """端到端:中容武陵电池(item_proc_battery_5)60/min 配方求解 → 机器分配。
 
-    全链对拍:recipe_calc 真实求解 → to_dict JSON → parse_solve 接入 →
-    check_capacity 推导。覆盖:配方链(11 条机器配方,电池本体在封装机)、
+    全链对拍:recipe_calc 真实求解得平面解(SolveResult)→ MachineMap 直入 →
+    check() 推导。覆盖:配方链(11 条机器配方,电池本体在封装机)、
     单配方机器两口径一致、反应池/扩容反应池槽位摊薄、转化机维持超上限、
     整台全额功耗,以及用产物自身作热能池燃料的供电校验与 --alloc 叠加。
     """
     tid, _ = resolve_item("中容武陵电池")
     assert tid == "item_proc_battery_5"
-    res, text = _solve_crafts_json({tid: Fraction(60)})
+    res = _solve({tid: Fraction(60)})
     assert res.strict_ok
 
     # 配方计算:11 条机器配方;电池本体 60 次/min 在封装机,链路经粉碎/精炼/研磨等
-    solve = mm.parse_solve(text)
-    assert solve.per_min and len(solve.counts) == 11
-    assert solve.counts["tools_proc_battery_5_1"] == 60
-    assert not solve.skipped
+    view = mm.MachineMap(result=res)
+    assert len(view.counts) == 11
+    assert view.counts["tools_proc_battery_5_1"] == 60
+    assert not view.skipped
 
     # 机器分配:单配方/共机不摊薄的机器两口径一致,反应池按槽位摊薄
-    result = mm.check_capacity(solve, mm.Allocation())
+    result = view.check()
     by_mid = {r.group.machine_id: r for r in result.rows}
     assert by_mid["tools_assebling_mc_1"].needed == 10          # 60/min × 10s ÷ 60
     assert by_mid["furnance_1"].needed == 16                    # 6 + 10,两配方共机求和
@@ -230,14 +249,16 @@ def test_battery_e2e():
                                                                 # +4×50+2×100+40×50
 
     # 供电:烧产物自身(中容武陵电池 ×2 = 6400)覆盖 4400,不足告警消失
-    bank = mm.check_capacity(solve, mm.parse_alloc(["热能池=item_proc_battery_5:2"]))
+    bank = mm.MachineMap(result=res, alloc=mm.parse_alloc(
+        ["热能池=item_proc_battery_5:2"])).check()
     assert bank.supply == 6400
     assert not any("供电不足" in w for w in bank.warnings)
     if mm._fuel_source_table():
         assert any("中容武陵电池" in c and "3/min" in c for c in bank.consumption)  # 2 × 60/40
 
     # --alloc 叠加:再手工分配 1 台封装机(100% 占空比)→ 需 11 台、已配 1 台
-    mixed = mm.check_capacity(solve, mm.parse_alloc(["封装机=tools_proc_battery_5_1:1.0"]))
+    mixed = mm.MachineMap(result=res, alloc=mm.parse_alloc(
+        ["封装机=tools_proc_battery_5_1:1.0"])).check()
     row = {r.group.machine_id: r for r in mixed.rows}["tools_assebling_mc_1"]
     assert row.needed == 11 and row.owned == 1
     assert any("封装机" in w and "缺 10 台" in w for w in mixed.warnings)
@@ -250,8 +271,8 @@ def test_overload_and_shortage():
     散布机台数不求解:未手动输入时只报环境设备事实、不告警;输入 1 台且
     --mpv 1 覆盖不了 2 台设备才告警。
     """
-    result = mm.check_capacity(None, mm.parse_alloc([
-        "天有洪炉=xiranite_oven_xiranite_powder_2:1.0+xiranite_oven_xiranite_powder_1:1.0"]))
+    result = mm.MachineMap(alloc=mm.parse_alloc([
+        "天有洪炉=xiranite_oven_xiranite_powder_2:1.0+xiranite_oven_xiranite_powder_1:1.0"])).check()
     assert any("机器过载" in w for w in result.warnings)
     assert any("负载需 2 台" in w for w in result.warnings)
     assert result.env_devices == {1: 2}                         # 稳定环境设备 2 台(事实)
@@ -259,9 +280,9 @@ def test_overload_and_shortage():
     assert any("环境设备" in n and "手动输入" in n for n in result.notes)
     if mm.machine_power():
         assert result.power_demand == 100                       # 占用 2 台 × 50,整台全额
-    short = mm.check_capacity(None, mm.parse_alloc([
+    short = mm.MachineMap(alloc=mm.parse_alloc([
         "天有洪炉=xiranite_oven_xiranite_powder_2:1.0+xiranite_oven_xiranite_powder_1:1.0",
-        "气体散布机=1"]), mpv=1)
+        "气体散布机=1"]), mpv=1).check()
     assert any("覆盖不足" in w and "至少需 2 台" in w for w in short.warnings)
 
 
@@ -271,33 +292,33 @@ def test_vaporizer_manual_coverage():
     specs = ["天有洪炉=xiranite_oven_xiranite_powder_2:1.0"] * 3 + [
         "提纯机=liquid_purifier_gas_copper_enr_2:1.0",
         "气体反应炉=gas_reactor_activity_copper_poly_gas_1:1.0"]
-    facts = mm.check_capacity(None, mm.parse_alloc(specs))
+    facts = mm.MachineMap(alloc=mm.parse_alloc(specs)).check()
     assert facts.env_devices == {1: 5}
     assert not any("散布机" in w for w in facts.warnings)       # 无输入不告警
-    short = mm.check_capacity(None, mm.parse_alloc([*specs, "气体散布机=1"]), mpv=4)
+    short = mm.MachineMap(alloc=mm.parse_alloc([*specs, "气体散布机=1"]), mpv=4).check()
     assert any("覆盖不足" in w for w in short.warnings)
-    ok = mm.check_capacity(None, mm.parse_alloc([*specs, "气体散布机=2"]), mpv=4)
+    ok = mm.MachineMap(alloc=mm.parse_alloc([*specs, "气体散布机=2"]), mpv=4).check()
     assert not any("散布机" in w for w in ok.warnings)
     assert any("覆盖充足" in n for n in ok.notes)
     assert any("稳定环境供气" in c and "12/min" in c for c in ok.consumption)   # 2 台 × 6
-    wide = mm.check_capacity(None, mm.parse_alloc([*specs, "气体散布机=1"]), mpv=5)
+    wide = mm.MachineMap(alloc=mm.parse_alloc([*specs, "气体散布机=1"]), mpv=5).check()
     assert not any("散布机" in w for w in wide.warnings)
 
 
 def test_pool_slot_dilution():
     """反应池 5 槽摊薄:Σ占空比 2.6 → 槽位口径 1 台,求解器口径 Σ per-recipe ceil = 5;
     Σ 5.5 > 5 槽 → 过载。"""
-    result = mm.check_capacity(None, mm.parse_alloc([
+    result = mm.MachineMap(alloc=mm.parse_alloc([
         "反应池=pool_xiranite_poly_1:0.9+pool_copper_enr_1:0.3+pool_liquid_copper_1:0.4"
-        "+pool_liquid_plant_grass_1_1:0.5+pool_liquid_plant_grass_2_1:0.5"]))
+        "+pool_liquid_plant_grass_1_1:0.5+pool_liquid_plant_grass_2_1:0.5"])).check()
     row = {r.group.machine_id: r for r in result.rows}["mix_pool_1"]
     assert row.duty_total == Fraction(13, 5)
     assert row.needed == 1 and row.needed_solver == 5
     assert not any("过载" in w for w in result.warnings)
-    over = mm.check_capacity(None, mm.parse_alloc([
+    over = mm.MachineMap(alloc=mm.parse_alloc([
         "反应池=pool_xiranite_poly_1:1.0+pool_copper_enr_1:1.0+pool_liquid_copper_1:1.0"
         "+pool_liquid_plant_grass_1_1:1.0+pool_liquid_plant_grass_2_1:1.0"
-        "+pool_xiranite_poly_1:0.5"]))
+        "+pool_xiranite_poly_1:0.5"])).check()
     assert any("机器过载" in w for w in over.warnings)
 
 
@@ -307,9 +328,11 @@ def test_power_balance_and_upkeep_cap():
         "liquid_transmuter_1_gas_gas_water_1", "liquid_transmuter_1_liquid_liquid_water_1",
         "liquid_transmuter_1_gas_gas_acid_1", "liquid_transmuter_1_liquid_liquid_acid_1",
         "liquid_transmuter_1_gas_gas_xiranite_1", "liquid_transmuter_1_liquid_liquid_xiranite_1")]
-    short = mm.check_capacity(None, mm.parse_alloc([*transmuters, "热能池=item_proc_battery_1"]))
+    short = mm.MachineMap(alloc=mm.parse_alloc(
+        [*transmuters, "热能池=item_proc_battery_1"])).check()
     assert any("超上限" in w and "36/min" in w for w in short.warnings)   # 不依赖功耗数据
-    enough = mm.check_capacity(None, mm.parse_alloc([*transmuters, "热能池=item_proc_battery_3"]))
+    enough = mm.MachineMap(alloc=mm.parse_alloc(
+        [*transmuters, "热能池=item_proc_battery_3"])).check()
     assert enough.supply == 1100
     assert any("超上限" in w for w in enough.warnings)      # 维持超上限与供电无关,两案都在
     if mm.machine_power():
@@ -320,7 +343,7 @@ def test_power_balance_and_upkeep_cap():
 
 def test_full_machine_rate():
     """不满速整台全额:0.3 占空比功耗仍按 1 台满额计(与求解器口径一致)。"""
-    result = mm.check_capacity(None, mm.parse_alloc(["精炼炉=furnance_iron_nugget_1:30%"]))
+    result = mm.MachineMap(alloc=mm.parse_alloc(["精炼炉=furnance_iron_nugget_1:30%"])).check()
     if mm.machine_power():
         assert result.power_demand == 5
 
@@ -328,7 +351,7 @@ def test_full_machine_rate():
 def test_estimate_mode():
     """全量估算(无 --solve/--alloc):18 台各 1,只列需求事实不判不足——
     环境设备 3+1 台、功耗 590;不输出「需散布机/按燃料需热能池 N 台」的求解估算。"""
-    result = mm.check_capacity(None, mm.Allocation())
+    result = mm.MachineMap().check()
     assert result.estimate
     assert all(r.owned == 1 and r.occupied == 1 for r in result.rows)
     assert result.env_devices == {1: 3, 3: 1}       # 稳定 3 台设备、酸性 1 台(事实)
@@ -343,8 +366,9 @@ def test_estimate_mode():
 # ---------------------------------------------------------------- 报告与入口
 def test_build_report_sections():
     """报告含机器清单/配方明细/四个警告节/伪设施与槽位口径;18 台中文名齐全。"""
-    result = mm.check_capacity(None, mm.Allocation())
-    report = mm.build_report(None, mm.Allocation(), result)
+    view = mm.MachineMap()
+    assert view.check().estimate
+    report = view.report()
     for section in ["# 配方 → 机器映射", "## 机器清单", "## 配方明细",
                     "⚠ 警告 · 气体环境", "⚠ 警告 · 转化机维持气体",
                     "⚠ 警告 · 供电", "⚠ 警告 · 容量校验"]:

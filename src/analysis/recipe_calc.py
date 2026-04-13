@@ -56,6 +56,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tools.tables import DATA_DIR, REPORTS_DIR
@@ -772,7 +773,8 @@ def _resolve_provided(have: str) -> frozenset[str]:
 
 def main(item: str | None = None, qty: str = "1", have: str = "",
          as_json: bool = False, recipe_pins: list[str] | None = None,
-         solver: str = "z3", byproducts: bool = True) -> None:
+         solver: str = "z3", byproducts: bool = True,
+         solve_out: str | None = None) -> None:
     from analysis.solvers import SOLVERS, SolveRequest  # 惰性导入,避免与求解器实现的循环依赖
     rbi = recipes_by_id()
     solver_cls = SOLVERS.get(solver)
@@ -808,6 +810,9 @@ def main(item: str | None = None, qty: str = "1", have: str = "",
                            available=provided,
                            preferred=pinned, byproducts=byproducts)
     result = solver_cls(load_recipes()).solve(request)
+    if solve_out:      # 平面解序列化落盘,供 analysis machine --solve 接入
+        Path(solve_out).write_text(result.to_json(), encoding="utf-8")
+        print(f"求解平面解(SolveResult JSON)→ {solve_out}")
     chart = FlowGraph(rbi, request, result)
     if as_json:
         print(json.dumps(chart.to_dict(per_min), ensure_ascii=False, indent=2))
