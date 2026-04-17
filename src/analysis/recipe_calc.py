@@ -771,10 +771,33 @@ def _resolve_provided(have: str) -> frozenset[str]:
     return frozenset(ids)
 
 
+def _resolve_usage_max(specs: list[str] | None) -> dict[str, Fraction]:
+    """--usage-max 物品=量 列表 → {物品 id: 外部使用量(净缺口)上限}。
+
+    量 = 0 即完全不外部供给(该物品必须自产,求解器硬约束);逐项校验,
+    未识别物品/非法数量 → sys.exit 列候选。
+    """
+    out: dict[str, Fraction] = {}
+    for token in specs or []:
+        name_part, _, qty_part = token.partition("=")
+        iid, cands = resolve_item(name_part.strip())
+        if iid is None:
+            sys.exit(f"未识别 --usage-max 中的物品:{name_part!r}"
+                     + (f";候选:{'、'.join(name_of(c) for c in cands[:8])}" if cands else ""))
+        try:
+            amount = Fraction(qty_part.strip())
+        except (ValueError, ZeroDivisionError):
+            sys.exit(f"--usage-max 数量须为非负整数/分数,收到:{qty_part!r}")
+        if amount < 0:
+            sys.exit(f"--usage-max 数量须非负,收到:{qty_part!r}")
+        out[iid] = amount
+    return out
+
+
 def main(item: str | None = None, qty: str = "1", have: str = "",
          as_json: bool = False, recipe_pins: list[str] | None = None,
          solver: str = "z3", byproducts: bool = True,
-         solve_out: str | None = None) -> None:
+         solve_out: str | None = None, usage_max: list[str] | None = None) -> None:
     from analysis.solvers import SOLVERS, SolveRequest  # 惰性导入,避免与求解器实现的循环依赖
     rbi = recipes_by_id()
     solver_cls = SOLVERS.get(solver)
@@ -808,7 +831,8 @@ def main(item: str | None = None, qty: str = "1", have: str = "",
 
     request = SolveRequest(targets={target: amount},
                            available=provided,
-                           preferred=pinned, byproducts=byproducts)
+                           preferred=pinned, byproducts=byproducts,
+                           usage_max=_resolve_usage_max(usage_max))
     result = solver_cls(load_recipes()).solve(request)
     if solve_out:      # 平面解序列化落盘,供 analysis machine --solve 接入
         Path(solve_out).write_text(result.to_json(), encoding="utf-8")

@@ -388,6 +388,27 @@ def test_usage_limits(rbi):
     assert chart_f.byproducts["item_copper_nugget"] == Fraction(10)   # 过量冶炼的铜盈余
 
 
+def test_usage_max_zero_forces_self_production(rbi):
+    """--usage-max 息壤气=0(外部使用量 ≤ 0):息壤气必须自产——中容武陵电池
+    12/min 换路为天有洪炉产息壤气,需求列表不再含息壤气。"""
+    request = SolveRequest({"item_proc_battery_5": Fraction(12)},
+                           usage_max={"item_gas_xiranite": Fraction(0)})
+    chart = FlowGraph(rbi, request, Z3Solver(load_recipes()).solve(request))
+    assert chart.strict_ok
+    assert not any(iid == "item_gas_xiranite" for iid, _k in chart.leaves)
+    assert any(rid.startswith("xiranite_oven_") for rid in chart.crafts)
+
+
+def test_resolve_usage_max():
+    """--usage-max 解析:中文名解析、非负校验;坏输入 SystemExit 列候选。"""
+    from analysis.recipe_calc import _resolve_usage_max
+    assert _resolve_usage_max(["息壤气=0"]) == {"item_gas_xiranite": Fraction(0)}
+    assert _resolve_usage_max(None) == {}
+    for bad in ["息壤气", "息壤气=-1", "息壤气=x", "不存在的东西=1"]:
+        with pytest.raises(SystemExit):
+            _resolve_usage_max([bad])
+
+
 # ---------------------------------------------------------------- 渲染 / 链路图 / JSON / 报告
 def test_mermaid_flow(rbi):
     """链路图:流量建点 + 二部边(副产物同权实线)+ 单入单出收缩。"""

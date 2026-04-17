@@ -164,6 +164,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="把求解平面解(SolveResult)序列化为 JSON 写入文件,"
              "供 enddata analysis machine --solve 接入(与 --json 显示输出独立)",
     )
+    recipe_p.add_argument(
+        "--usage-max", action="append", default=[], metavar="ITEM=QTY",
+        help="限制物品外部使用量(净缺口)上限,可多次;如 --usage-max 息壤气=0 "
+             "即完全不外部供给、必须自产",
+    )
     machine_p = ana_sub.add_parser(
         "machine",
         help="配方 → 机器映射:机器清单/配方明细 + 散布机·热能池·维持容量警告"
@@ -213,7 +218,8 @@ def main(argv=None) -> None:
             gacha.main(args.version, args.plot, args.method)
         elif args.analysis_target == "recipe":
             recipe_calc.main(args.item, args.qty, args.have, args.json,
-                             args.recipe, args.solver, args.byproducts, args.solve_out)
+                             args.recipe, args.solver, args.byproducts, args.solve_out,
+                             args.usage_max)
         elif args.analysis_target == "machine":
             machine_map.main(args.solve, args.alloc, args.mpv, per_min=not args.total)
         return
