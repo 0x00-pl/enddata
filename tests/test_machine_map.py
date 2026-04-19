@@ -365,7 +365,8 @@ def test_estimate_mode():
 
 # ---------------------------------------------------------------- 报告与入口
 def test_build_report_sections():
-    """报告含机器清单/配方明细/四个警告节/伪设施与槽位口径;18 台中文名齐全。"""
+    """报告分模式:无输入 = 全量映射(机器清单/配方明细/警告区);
+    带输入 = 精简方案视图(占用表 + 链上配方,不含全量清单)。"""
     view = mm.MachineMap()
     assert view.check().estimate
     report = view.report()
@@ -379,6 +380,20 @@ def test_build_report_sections():
     assert "5 槽" in report and "8 槽" in report
     if not mm.machine_power():
         assert "功耗未建模" in report
+
+
+def test_plan_report_compact():
+    """方案视图:带 --solve 时精简——含占用表与链上配方,不含全量清单/明细,
+    且不重复输出「机器需求」行(占用表已给台数)。"""
+    tid, _ = resolve_item("分离芯")
+    res = _solve({tid: Fraction(60)})
+    report = mm.MachineMap(result=res).report()
+    assert "方案视图" in report
+    assert "## 机器占用" in report and "链上配方明细" in report
+    assert "furnance_copper_nugget_1" in report          # 链上配方在列
+    assert "## 机器清单" not in report                   # 不输出 18 台全量清单
+    assert "### 灌装机" not in report                    # 不含全量配方明细
+    assert not any(n.startswith("机器需求") for n in report.splitlines())
 
 
 def test_main_writes_report(capsys):

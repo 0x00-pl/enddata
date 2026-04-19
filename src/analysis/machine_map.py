@@ -575,7 +575,89 @@ class MachineMap:
                               warnings=warnings, notes=notes, consumption=consumption)
 
     def report(self) -> str:
-        """机器维度映射 + 警告区(reports/machine-map.md)。"""
+        """机器维度报告:有输入(--solve/--alloc)输出精简「方案视图」
+        (占用表 + 链上配方 + 设施校验 + 警告);无输入输出全量映射
+        (机器清单/配方明细/警告区)供参考。"""
+        if (self.result is not None or self.alloc.instances
+                or self.alloc.vaporizers or self.alloc.banks):
+            return self._plan_report()
+        return self._full_report()
+
+    def _plan_report(self) -> str:
+        """方案视图:只呈现本方案的占用、链上配方与足缺校验(精简,可读优先)。"""
+        result = self.check()
+        groups = machine_groups()
+        catalog = recipe_catalog()
+        lines: list[str] = []
+
+        lines.append("# 配方 → 机器映射 · 方案视图")
+        lines.append("")
+        if self.result is not None:
+            mode = "速率口径(次/min)" if self.per_min else "有限总量口径(次)"
+            lines.append(f"- 接入求解平面解:{len(self.counts)} 条机器配方({mode}口径)"
+                         + (f";跳过 {len(self.skipped)} 条手工/飞船配方(无机器占用)"
+                            if self.skipped else ""))
+        if self.alloc.instances:
+            inst_n = sum(len(v) for v in self.alloc.instances.values())
+            banks_n = sum(self.alloc.banks.values())
+            lines.append(f"- 预分配:机器 {inst_n} 台实例、{VAPORIZER_NAME} "
+                         f"{self.alloc.vaporizers} 台、{POWER_STATION_NAME} {banks_n} 台")
+        lines.append(f"- 口径:需台数 = ceil(Σ占空比 ÷ 并发);不满速按整台全额计功耗/维持/覆盖;"
+                     f"{VAPORIZER_NAME}/{POWER_STATION_NAME} 台数为手动输入,足缺只校验不求解")
+        lines.append("")
+
+        active = [r for r in result.rows if r.owned or r.occupied or r.duty_total]
+        if active:
+            lines.append("## 机器占用")
+            lines.append("")
+            lines.append("| 机器 | 并发 | Σ占空比 | 需台数(槽位口径) | 需台数(求解器口径) | 已分配 | 占用 |")
+            lines.append("|---|---|---|---|---|---|---|")
+            for mrow in active:
+                duty = _fmt_pct(mrow.duty_total) if mrow.duty_total is not None else "—"
+                lines.append(f"| {mrow.group.name} | {mrow.group.slots} | {duty} | {mrow.needed or '—'} "
+                             f"| {mrow.needed_solver or '—'} | {mrow.owned} | {mrow.occupied} |")
+            lines.append("")
+
+        if self.counts:
+            order = {mid: i for i, mid in enumerate(groups)}
+            lines.append(f"## 链上配方明细({len(self.counts)} 条)")
+            lines.append("")
+            lines.append("| 配方 | 描述 | 机器 | 速率 | 占空比 | 环境 |")
+            lines.append("|---|---|---|---|---|---|")
+            for rid in sorted(self.counts, key=lambda r: (order.get(catalog[r]["machineId"], 99), r)):
+                rec = catalog[rid]
+                g = groups[rec["machineId"]]
+                duty = (_fmt_pct(self.counts[rid] * Fraction(str(rec.get("craftTimeSec") or 0)) / 60)
+                        if self.per_min and rec.get("craftTimeSec") else "—")
+                unit = "/min" if self.per_min else ""
+                env = GAS_ENV_NAMES.get(int(rec.get("gasEnv") or 0), "—")
+                lines.append(f"| {rid} | {rec.get('formulaDesc') or '—'} | {g.name} "
+                             f"| ×{self.counts[rid]}{unit} | {duty} | {env} |")
+            lines.append("")
+
+        if result.notes:
+            lines.append("## 设施与需求")
+            lines.append("")
+            # 「机器需求」与上方占用表重复,方案视图只保留设施/口径类说明
+            lines += [f"- {n}" for n in result.notes if not n.startswith("机器需求:")]
+            lines.append("")
+        if result.consumption:
+            lines.append("消耗侧(燃料/气体,整台全额口径):")
+            lines += [f"- {c}" for c in result.consumption]
+            lines.append("")
+        lines.append("## ⚠ 警告")
+        lines.append("")
+        if result.warnings:
+            lines += [*result.warnings, ""]
+        else:
+            lines.append("(无容量警告;供电与环境只警告,不求解)")
+            lines.append("")
+        lines.append("完整机器清单与全量配方明细见无参模式报告"
+                     "(`poetry run enddata analysis machine`)。")
+        return "\n".join(lines)
+
+    def _full_report(self) -> str:
+        """全量映射:机器清单/配方明细/警告区(无输入的参考视图)。"""
         mpv = self.mpv
         result = self.check()
         groups = machine_groups()
