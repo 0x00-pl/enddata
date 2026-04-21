@@ -479,11 +479,10 @@ POOLS: dict[str, list[GachaPool]] = {
     "1.0": [
         LimitedGacha(pool_id="special_1_0_1", name="熔火灼痕",
                      guarantee_id="chr_0016_laevat",                    # 莱万汀
-                     rateup_ids=()),
+                     rateup_ids=("chr_0017_yvonne", "chr_0013_aglina")),
         LimitedGacha(pool_id="special_1_0_2", name="热烈色彩",
                      guarantee_id="chr_0017_yvonne",                    # 伊冯
-                     rateup_ids=("chr_0016_laevat",),
-                     sign_in_tickets=0),                                # 快照无签到活动
+                     rateup_ids=("chr_0016_laevat", "chr_0013_aglina")),
         LimitedGacha(pool_id="special_1_0_3", name="轻飘飘的信使",
                      guarantee_id="chr_0013_aglina",                    # 洁尔佩塔
                      rateup_ids=("chr_0016_laevat", "chr_0017_yvonne")),
