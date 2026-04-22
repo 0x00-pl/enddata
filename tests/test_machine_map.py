@@ -397,10 +397,17 @@ def test_plan_report_compact():
 
 
 def test_main_writes_report(capsys):
-    """CLI 入口:落盘 reports/machine-map.md 非空;带预分配时输出供电结论摘要。"""
-    mm.main()
-    assert mm.REPORT_PATH.is_file() and mm.REPORT_PATH.stat().st_size > 0
-    mm.main(allocs=["热能池=item_proc_battery_3"])
-    out = capsys.readouterr().out
-    assert "machine-map.md" in out
-    mm.main()      # 恢复默认(无参)基准报告,pytest 不在入库版本上留浮动改动
+    """CLI 入口:落盘 reports/machine-map.md 非空;带预分配时输出供电结论摘要。
+
+    结束时还原入库的报告内容(基准可能是任一模式的快照),pytest 不留浮动。"""
+    backup = (mm.REPORT_PATH.read_text(encoding="utf-8")
+              if mm.REPORT_PATH.is_file() else None)
+    try:
+        mm.main()
+        assert mm.REPORT_PATH.is_file() and mm.REPORT_PATH.stat().st_size > 0
+        mm.main(allocs=["热能池=item_proc_battery_3"])
+        out = capsys.readouterr().out
+        assert "machine-map.md" in out
+    finally:
+        if backup is not None:
+            mm.REPORT_PATH.write_text(backup, encoding="utf-8")
