@@ -264,6 +264,41 @@ def test_battery_e2e():
     assert any("封装机" in w and "缺 10 台" in w for w in mixed.warnings)
 
 
+def test_battery_constrained_e2e():
+    """端到端(约束版,即 README 示例):中容武陵电池 12/min
+    --usage-max 息壤气=0 --have 息壤——息壤气禁外购、息壤(游戏物品,
+    id = item_xiranite_powder)改外部投料,求解器换路收敛:11 条机器配方,
+    天有洪炉/碳块/转化机支线退出,无气体环境需求;热能池烧产物自身 3200 ≥ 815。"""
+    tid, _ = resolve_item("中容武陵电池")
+    xiranite, _ = resolve_item("息壤")
+    assert xiranite == "item_xiranite_powder"       # 「息壤」即息壤粉;item_xiranite 是壤晶
+    request = SolveRequest(
+        targets={tid: Fraction(12)},
+        available={xiranite},                           # --have 息壤(外部投料)
+        usage_max={"item_gas_xiranite": Fraction(0)})   # --usage-max 息壤气=0
+    res = Z3Solver(load_recipes()).solve(request)
+    assert res.strict_ok
+
+    view = mm.MachineMap(result=res)
+    assert len(view.counts) == 11
+    assert not view.skipped
+    assert not any(rid.startswith(("xiranite_oven_", "liquid_transmuter_"))
+                   for rid in view.counts)          # 天有洪炉/转化机支线退出
+    result = view.check()
+    assert result.env_devices == {}                  # 链上无 gasEnv 配方 → 无散布机需求
+    by_mid = {r.group.machine_id: r.needed for r in result.rows if r.needed}
+    assert by_mid == {"grinder_1": 21, "thickener_1": 8, "furnance_1": 4,
+                      "mix_pool_1": 2, "tools_assebling_mc_1": 2,
+                      "mix_pool_2": 1, "liquid_purifier_1": 1}
+    if mm.machine_power():
+        assert result.power_demand == 815            # 21×5+8×50+4×5+2×50+2×20+1×100+1×50
+    bank = mm.MachineMap(result=res, alloc=mm.parse_alloc(
+        ["热能池=item_proc_battery_5:1"])).check()   # 烧产物自身
+    assert bank.supply == 3200
+    assert not any("供电不足" in w for w in bank.warnings)
+    assert not bank.warnings
+
+
 # ---------------------------------------------------------------- 容量校验
 def test_overload_and_shortage():
     """过载(Σ占空比 > 并发)/ 台数不足 / 环境设备事实 / 占用按整台全额计功耗。
