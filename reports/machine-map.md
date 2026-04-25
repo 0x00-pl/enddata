@@ -17,19 +17,19 @@
 
 ## 链上配方明细(11 条)
 
-| 配方 | 描述 | 机器 | 速率 | 占空比 | 环境 |
-|---|---|---|---|---|---|
-| furnance_copper_nugget_1 | 赤铜块生产（液体） | 精炼炉 | ×36/min | 120% | — |
-| furnance_iron_nugget_1 | 蓝铁块生产 | 精炼炉 | ×60/min | 200% | — |
-| tools_proc_battery_5_1 | 中容武陵电池合成 | 封装机 | ×12/min | 200% | — |
-| grinder_iron_powder_1 | 蓝铁粉末生产 | 粉碎机 | ×60/min | 200% | — |
-| grinder_originium_powder_1 | 源石粉末生产 | 粉碎机 | ×480/min | 1600% | — |
-| grinder_plant_moss_powder_3_1 | 砂叶粉末生产 | 粉碎机 | ×80/min | 266.7% | — |
-| pool_liquid_liquid_xiranite_1 | 液化息壤合成（液体） | 反应池 | ×96/min | 320% | — |
-| pool_liquid_xiranite_poly_1 | 壤晶废液合成（液体） | 反应池 | ×96/min | 320% | — |
-| pool_xiranite_poly_2 | 壤晶合成（液体） | 扩容反应池 | ×60/min | 200% | — |
-| thickener_originium_enr_powder_1 | 致密源石粉末生产 | 研磨机 | ×240/min | 800% | — |
-| liquid_purifier_xiranite_poly_1 | 壤晶废液提纯 | 提纯机 | ×24/min | 80% | — |
+| 配方 | 描述 | 机器 | 速率 | 占空比 | 原料 | 产物 | 环境 |
+|---|---|---|---|---|---|---|---|
+| furnance_copper_nugget_1 | 赤铜块生产（液体） | 精炼炉 | ×36/min | 120% | 赤铜矿×1+清水×1 | 赤铜块×1+污水×1 | — |
+| furnance_iron_nugget_1 | 蓝铁块生产 | 精炼炉 | ×60/min | 200% | 蓝铁矿×1 | 蓝铁块×1 | — |
+| tools_proc_battery_5_1 | 中容武陵电池合成 | 封装机 | ×12/min | 200% | 壤晶×5+致密源石粉末×20 | 中容武陵电池×1 | — |
+| grinder_iron_powder_1 | 蓝铁粉末生产 | 粉碎机 | ×60/min | 200% | 蓝铁块×1 | 蓝铁粉末×1 | — |
+| grinder_originium_powder_1 | 源石粉末生产 | 粉碎机 | ×480/min | 1600% | 源矿×1 | 源石粉末×1 | — |
+| grinder_plant_moss_powder_3_1 | 砂叶粉末生产 | 粉碎机 | ×80/min | 266.7% | 砂叶×1 | 砂叶粉末×3 | — |
+| pool_liquid_liquid_xiranite_1 | 液化息壤合成（液体） | 反应池 | ×96/min | 320% | 息壤×1+清水×1 | 液化息壤×1 | — |
+| pool_liquid_xiranite_poly_1 | 壤晶废液合成（液体） | 反应池 | ×96/min | 320% | 液化息壤×1+污水×1 | 壤晶废液×1+惰性壤晶废液×1 | — |
+| pool_xiranite_poly_2 | 壤晶合成（液体） | 扩容反应池 | ×60/min | 200% | 壤晶废液×2+蓝铁粉末×1 | 壤晶×1+污水×1 | — |
+| thickener_originium_enr_powder_1 | 致密源石粉末生产 | 研磨机 | ×240/min | 800% | 源石粉末×2+砂叶粉末×1 | 致密源石粉末×1 | — |
+| liquid_purifier_xiranite_poly_1 | 壤晶废液提纯 | 提纯机 | ×24/min | 80% | 惰性壤晶废液×4 | 壤晶废液×1+清水×1 | — |
 
 ## 设施与需求
 

@@ -622,8 +622,8 @@ class MachineMap:
             order = {mid: i for i, mid in enumerate(groups)}
             lines.append(f"## 链上配方明细({len(self.counts)} 条)")
             lines.append("")
-            lines.append("| 配方 | 描述 | 机器 | 速率 | 占空比 | 环境 |")
-            lines.append("|---|---|---|---|---|---|")
+            lines.append("| 配方 | 描述 | 机器 | 速率 | 占空比 | 原料 | 产物 | 环境 |")
+            lines.append("|---|---|---|---|---|---|---|---|")
             for rid in sorted(self.counts, key=lambda r: (order.get(catalog[r]["machineId"], 99), r)):
                 rec = catalog[rid]
                 g = groups[rec["machineId"]]
@@ -632,7 +632,9 @@ class MachineMap:
                 unit = "/min" if self.per_min else ""
                 env = GAS_ENV_NAMES.get(int(rec.get("gasEnv") or 0), "—")
                 lines.append(f"| {rid} | {rec.get('formulaDesc') or '—'} | {g.name} "
-                             f"| ×{self.counts[rid]}{unit} | {duty} | {env} |")
+                             f"| ×{self.counts[rid]}{unit} | {duty} "
+                             f"| {_sides_str(rec.get('ingredients', []))} "
+                             f"| {_sides_str(rec.get('outcomes', []))} | {env} |")
             lines.append("")
 
         if result.notes:
