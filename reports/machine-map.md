@@ -31,6 +31,57 @@
 | thickener_originium_enr_powder_1 | 致密源石粉末生产 | 研磨机 | ×240/min | 800% | 源石粉末×2+砂叶粉末×1 | 致密源石粉末×1 | — |
 | liquid_purifier_xiranite_poly_1 | 壤晶废液提纯 | 提纯机 | ×24/min | 80% | 惰性壤晶废液×4 | 壤晶废液×1+清水×1 | — |
 
+## 产线图(mermaid)
+
+```mermaid
+flowchart LR
+  I_item_copper_nugget[["赤铜块 ×36/min"]]
+  I_item_copper_ore(["赤铜矿 ×36/min"])
+  I_item_iron_ore(["蓝铁矿 ×60/min"])
+  I_item_liquid_sewage["污水"]
+  I_item_liquid_water(["清水 ×108/min"])
+  I_item_liquid_xiranite_poly["壤晶废液"]
+  I_item_originium_ore(["源矿 ×480/min"])
+  I_item_plant_moss_3(["砂叶 ×80/min"])
+  I_item_proc_battery_5[["中容武陵电池 ×12/min"]]
+  I_item_xiranite_powder(["息壤 ×96/min"])
+  R_furnance_copper_nugget_1["精炼炉·赤铜块生产（液体）<br/>×36/min"]
+  R_furnance_iron_nugget_1["精炼炉·蓝铁块生产<br/>×60/min"]
+  R_grinder_iron_powder_1["粉碎机·蓝铁粉末生产<br/>×60/min"]
+  R_grinder_originium_powder_1["粉碎机·源石粉末生产<br/>×480/min"]
+  R_grinder_plant_moss_powder_3_1["粉碎机·砂叶粉末生产<br/>×80/min"]
+  R_liquid_purifier_xiranite_poly_1["提纯机·壤晶废液提纯<br/>×24/min"]
+  R_pool_liquid_liquid_xiranite_1["反应池·液化息壤合成（液体）<br/>×96/min"]
+  R_pool_liquid_xiranite_poly_1["反应池·壤晶废液合成（液体）<br/>×96/min"]
+  R_pool_xiranite_poly_2["扩容反应池·壤晶合成（液体）<br/>×60/min"]
+  R_thickener_originium_enr_powder_1["研磨机·致密源石粉末生产<br/>×240/min"]
+  R_tools_proc_battery_5_1["封装机·中容武陵电池合成<br/>×12/min"]
+  I_item_copper_ore -->|"×36"| R_furnance_copper_nugget_1
+  I_item_iron_ore -->|"×60"| R_furnance_iron_nugget_1
+  I_item_liquid_sewage -->|"×96"| R_pool_liquid_xiranite_poly_1
+  I_item_liquid_water -->|"×36"| R_furnance_copper_nugget_1
+  I_item_liquid_water -->|"×96"| R_pool_liquid_liquid_xiranite_1
+  I_item_liquid_xiranite_poly -->|"×120"| R_pool_xiranite_poly_2
+  I_item_originium_ore -->|"×480"| R_grinder_originium_powder_1
+  I_item_plant_moss_3 -->|"×80"| R_grinder_plant_moss_powder_3_1
+  I_item_xiranite_powder -->|"×96"| R_pool_liquid_liquid_xiranite_1
+  R_furnance_copper_nugget_1 -->|"×36"| I_item_copper_nugget
+  R_furnance_copper_nugget_1 -->|"×36"| I_item_liquid_sewage
+  R_furnance_iron_nugget_1 -->|"×60"| R_grinder_iron_powder_1
+  R_grinder_iron_powder_1 -->|"×60"| R_pool_xiranite_poly_2
+  R_grinder_originium_powder_1 -->|"×480"| R_thickener_originium_enr_powder_1
+  R_grinder_plant_moss_powder_3_1 -->|"×240"| R_thickener_originium_enr_powder_1
+  R_liquid_purifier_xiranite_poly_1 -->|"×24"| I_item_liquid_water
+  R_liquid_purifier_xiranite_poly_1 -->|"×24"| I_item_liquid_xiranite_poly
+  R_pool_liquid_liquid_xiranite_1 -->|"×96"| R_pool_liquid_xiranite_poly_1
+  R_pool_liquid_xiranite_poly_1 -->|"×96"| I_item_liquid_xiranite_poly
+  R_pool_liquid_xiranite_poly_1 -->|"×96"| R_liquid_purifier_xiranite_poly_1
+  R_pool_xiranite_poly_2 -->|"×60"| I_item_liquid_sewage
+  R_pool_xiranite_poly_2 -->|"×60"| R_tools_proc_battery_5_1
+  R_thickener_originium_enr_powder_1 -->|"×240"| R_tools_proc_battery_5_1
+  R_tools_proc_battery_5_1 -->|"×12"| I_item_proc_battery_5
+```
+
 ## 设施与需求
 
 - 热能池供电 3200 ≥ 需求 815(余量 2385)

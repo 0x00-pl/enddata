@@ -428,6 +428,9 @@ def test_plan_report_compact():
     assert "| 配方 | 描述 | 机器 | 速率 | 占空比 | 原料 | 产物 | 环境 |" in report
     assert "furnance_copper_nugget_1" in report          # 链上配方在列
     assert "赤铜矿×1" in report                           # 原料/产物摊平展示
+    assert "## 产线图(mermaid)" in report
+    assert "flowchart LR" in report and "R_furnance_copper_nugget_1" in report
+    assert "I_item_copper_ore([" in report                # 外部需求源节点(圆角)
     assert "## 机器清单" not in report                   # 不输出 18 台全量清单
     assert "### 灌装机" not in report                    # 不含全量配方明细
     assert not any(n.startswith("机器需求") for n in report.splitlines())

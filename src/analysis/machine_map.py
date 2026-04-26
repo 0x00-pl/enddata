@@ -637,6 +637,14 @@ class MachineMap:
                              f"| {_sides_str(rec.get('outcomes', []))} | {env} |")
             lines.append("")
 
+        if self.counts:
+            lines.append("## 产线图(mermaid)")
+            lines.append("")
+            lines.append("```mermaid")
+            lines.append(self._mermaid())
+            lines.append("```")
+            lines.append("")
+
         if result.notes:
             lines.append("## 设施与需求")
             lines.append("")
@@ -656,6 +664,73 @@ class MachineMap:
             lines.append("")
         lines.append("完整机器清单与全量配方明细见无参模式报告"
                      "(`poetry run enddata analysis machine`)。")
+        return "\n".join(lines)
+
+    def _mermaid(self) -> str:
+        """产线图(mermaid flowchart LR):机器·配方为节点,外部需求(净缺口,
+        圆角)→ 机器 → 产出/副产(净盈余,双方括号);单入单出的中间品收缩为
+        直连边(端点不收缩);速率为每分钟口径(有限总量为次数),gasEnv 配方
+        在节点标注环境。"""
+        catalog = recipe_catalog()
+        groups = machine_groups()
+        unit = "/min" if self.per_min else ""
+
+        def fmt(q: Fraction) -> str:
+            return str(q.numerator) if q.denominator == 1 else f"{q.numerator}/{q.denominator}"
+
+        edges: dict[tuple[str, str], Fraction] = {}
+        net: dict[str, Fraction] = {}
+        names: dict[str, str] = {}
+        for rid, n in self.counts.items():
+            rec = catalog[rid]
+            for side, sign in (("ingredients", -1), ("outcomes", 1)):
+                for grp in rec.get(side, []):
+                    for it in grp.get("group", []):
+                        iid = it.get("id") or it.get("name") or "?"
+                        names[iid] = it.get("name") or iid
+                        q = n * it.get("count", 0)
+                        src, dst = (("I_" + iid, "R_" + rid) if sign < 0
+                                    else ("R_" + rid, "I_" + iid))
+                        edges[(src, dst)] = edges.get((src, dst), Fraction(0)) + q
+                        net[iid] = net.get(iid, Fraction(0)) + sign * q
+
+        items = set(net)
+        changed = True                          # 收缩:恰好一进一出的零净量中间品
+        while changed:
+            changed = False
+            for i in sorted(items):
+                if net.get(i) != 0:
+                    continue
+                ins = [(s, d) for (s, d) in edges if d == "I_" + i and s.startswith("R_")]
+                outs = [(s, d) for (s, d) in edges if s == "I_" + i and d.startswith("R_")]
+                if len(ins) != 1 or len(outs) != 1:
+                    continue
+                rin, rout = ins[0][0], outs[0][1]
+                through = edges[outs[0]]
+                del edges[ins[0]], edges[outs[0]]
+                items.discard(i)
+                edges[(rin, rout)] = edges.get((rin, rout), Fraction(0)) + through
+                changed = True
+                break
+
+        lines = ["flowchart LR"]
+        for i in sorted(items):
+            n_i = net.get(i, Fraction(0))
+            if n_i < 0:
+                lines.append(f'  I_{i}(["{names[i]} ×{fmt(-n_i)}{unit}"])')
+            elif n_i > 0:
+                lines.append(f'  I_{i}[["{names[i]} ×{fmt(n_i)}{unit}"]]')
+            else:
+                lines.append(f'  I_{i}["{names[i]}"]')
+        for rid in sorted(self.counts):
+            rec = catalog[rid]
+            g = groups[rec["machineId"]]
+            label = f"{g.name}·{rec.get('formulaDesc') or rid}<br/>×{fmt(self.counts[rid])}{unit}"
+            if env := GAS_ENV_NAMES.get(int(rec.get("gasEnv") or 0)):
+                label += f"({env})"
+            lines.append(f'  R_{rid}["{label}"]')
+        for (s, d), q in sorted(edges.items()):
+            lines.append(f'  {s} -->|"×{fmt(q)}"| {d}')
         return "\n".join(lines)
 
     def _full_report(self) -> str:
