@@ -78,7 +78,10 @@ from analysis.recipe_calc import (
     GAS_ENV_RATE,
     MACHINE_UPKEEP,
     STATIONS,
+    contract_pass_through,
+    fmt_frac,
     name_of,
+    render_flow_mermaid,
 )
 from tools.datasource import FetchError
 from tools.tables import DATA_DIR, REPORTS_DIR, load_table
@@ -668,16 +671,12 @@ class MachineMap:
 
     def _mermaid(self) -> str:
         """产线图(mermaid flowchart LR):机器·配方为节点,外部需求(净缺口,
-        圆角)→ 机器 → 产出/副产(净盈余,双方括号);单入单出的中间品收缩为
-        直连边(端点不收缩);速率为每分钟口径(有限总量为次数),gasEnv 配方
-        在节点标注环境。"""
+        圆角)→ 机器 → 产出/副产(净盈余,双方括号);收缩与发射经 recipe_calc
+        共享件(contract_pass_through/render_flow_mermaid),速率为每分钟口径
+        (有限总量为次数),gasEnv 配方在节点标注环境。"""
         catalog = recipe_catalog()
         groups = machine_groups()
         unit = "/min" if self.per_min else ""
-
-        def fmt(q: Fraction) -> str:
-            return str(q.numerator) if q.denominator == 1 else f"{q.numerator}/{q.denominator}"
-
         edges: dict[tuple[str, str], Fraction] = {}
         net: dict[str, Fraction] = {}
         names: dict[str, str] = {}
@@ -695,43 +694,26 @@ class MachineMap:
                         net[iid] = net.get(iid, Fraction(0)) + sign * q
 
         items = set(net)
-        changed = True                          # 收缩:恰好一进一出的零净量中间品
-        while changed:
-            changed = False
-            for i in sorted(items):
-                if net.get(i) != 0:
-                    continue
-                ins = [(s, d) for (s, d) in edges if d == "I_" + i and s.startswith("R_")]
-                outs = [(s, d) for (s, d) in edges if s == "I_" + i and d.startswith("R_")]
-                if len(ins) != 1 or len(outs) != 1:
-                    continue
-                rin, rout = ins[0][0], outs[0][1]
-                through = edges[outs[0]]
-                del edges[ins[0]], edges[outs[0]]
-                items.discard(i)
-                edges[(rin, rout)] = edges.get((rin, rout), Fraction(0)) + through
-                changed = True
-                break
-
-        lines = ["flowchart LR"]
+        contract_pass_through(edges, items, keep={i for i in items if net[i]})  # 端点=净非零
+        nodes: list[tuple[str, str, str]] = []
         for i in sorted(items):
             n_i = net.get(i, Fraction(0))
             if n_i < 0:
-                lines.append(f'  I_{i}(["{names[i]} ×{fmt(-n_i)}{unit}"])')
+                nodes.append((f"I_{i}", f"{names[i]} ×{fmt_frac(-n_i)}{unit}", "round"))
             elif n_i > 0:
-                lines.append(f'  I_{i}[["{names[i]} ×{fmt(n_i)}{unit}"]]')
+                nodes.append((f"I_{i}", f"{names[i]} ×{fmt_frac(n_i)}{unit}", "data"))
             else:
-                lines.append(f'  I_{i}["{names[i]}"]')
+                nodes.append((f"I_{i}", names[i], "box"))
         for rid in sorted(self.counts):
             rec = catalog[rid]
             g = groups[rec["machineId"]]
-            label = f"{g.name}·{rec.get('formulaDesc') or rid}<br/>×{fmt(self.counts[rid])}{unit}"
+            label = f"{g.name}·{rec.get('formulaDesc') or rid}<br/>×{fmt_frac(self.counts[rid])}{unit}"
             if env := GAS_ENV_NAMES.get(int(rec.get("gasEnv") or 0)):
                 label += f"({env})"
-            lines.append(f'  R_{rid}["{label}"]')
-        for (s, d), q in sorted(edges.items()):
-            lines.append(f'  {s} -->|"×{fmt(q)}"| {d}')
-        return "\n".join(lines)
+            nodes.append((f"R_{rid}", label, "box"))
+        return render_flow_mermaid(
+            nodes,
+            [(s, d, f"×{fmt_frac(q)}") for (s, d), q in sorted(edges.items())])
 
     def _full_report(self) -> str:
         """全量映射:机器清单/配方明细/警告区(无输入的参考视图)。"""

@@ -134,13 +134,13 @@ flowchart LR
 ```mermaid
 flowchart LR
   I_item_bottled_food_1(("柑实罐头<br/>目标 ×5"))
-  I_item_plant_moss_2[["柑实 ×12 + 1/2"]]
+  I_item_plant_moss_2[["柑实 ×25/2"]]
   I_item_quartz_sand(["紫晶矿 ×50"])
   R_furnance_quartz_glass_1["精炼炉<br/>furnance_quartz_glass_1"]
   R_grinder_plant_moss_powder_2_1["粉碎机<br/>grinder_plant_moss_powder_2_1"]
   R_handwork_bottled_food_1["柑实罐头<br/>handwork_bottled_food_1"]
   R_shaper_glass_bottle_1["塑形机<br/>shaper_glass_bottle_1"]
-  I_item_plant_moss_2 -->|"×12 + 1/2"| R_grinder_plant_moss_powder_2_1
+  I_item_plant_moss_2 -->|"×25/2"| R_grinder_plant_moss_powder_2_1
   I_item_quartz_sand -->|"×50"| R_furnance_quartz_glass_1
   R_furnance_quartz_glass_1 -->|"×50"| R_shaper_glass_bottle_1
   R_grinder_plant_moss_powder_2_1 -->|"×25"| R_handwork_bottled_food_1

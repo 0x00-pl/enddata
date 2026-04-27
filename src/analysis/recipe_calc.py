@@ -363,6 +363,53 @@ def machine_counts(catalog: dict[str, Recipe],
     return out
 
 
+def fmt_frac(q: Fraction) -> str:
+    """分数显示:整数直书,否则 num/den(链路图/产线图的量标用)。"""
+    return str(q.numerator) if q.denominator == 1 else f"{q.numerator}/{q.denominator}"
+
+
+def contract_pass_through(edges: dict[tuple[str, str], Fraction],
+                          items: set[str], keep: set[str]) -> None:
+    """收缩:恰好一进一出的物品节点(I_ 前缀,两侧均为配方节点)并入上下游
+    直连边、量并入合并边;keep 列出的端点(目标/外部需求/产出)不收缩。
+    FlowGraph 链路图与 MachineMap 产线图共用,原地修改 edges/items。"""
+    changed = True
+    while changed:
+        changed = False
+        for i in sorted(items):
+            if i in keep:
+                continue
+            ins = [(s, d) for (s, d) in edges if d == "I_" + i and s.startswith("R_")]
+            outs = [(s, d) for (s, d) in edges if s == "I_" + i and d.startswith("R_")]
+            if len(ins) != 1 or len(outs) != 1:
+                continue
+            rin, rout = ins[0][0], outs[0][1]
+            through = edges[outs[0]]
+            del edges[ins[0]], edges[outs[0]]
+            items.discard(i)
+            edges[(rin, rout)] = edges.get((rin, rout), Fraction(0)) + through
+            changed = True
+            break
+
+
+def render_flow_mermaid(nodes: list[tuple[str, str, str]],
+                        edges: list[tuple[str, str, str]]) -> str:
+    """节点/边 → mermaid flowchart LR 文本(链路图/产线图共用发射器)。
+
+    nodes = (节点 id, label, 形状) 按传入顺序输出,形状 ∈
+    box 矩形(中间品/配方)/ round 圆角(外部需求源)/ data 双方括号(产出或
+    外部投料缺口)/ circle 双圆(目标);edges = (源, 目标, 标签) 三元组,
+    允许平行边(同一对节点的原料边与维持边分别成边)。
+    """
+    wraps = {"box": '["{}"]', "round": '(["{}"])', "data": '[["{}"]]', "circle": '(("{}"))'}
+    lines = ["flowchart LR"]
+    for node_id, label, shape in nodes:
+        lines.append(f"  {node_id}" + wraps[shape].format(label))
+    for src, dst, label in edges:
+        lines.append(f'  {src} -->|"{label}"| {dst}')
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- 展示
 def parse_qty(text: str) -> tuple[Fraction, bool]:
     """"6" / "1/2" / "0.5" / "60/min"(或 "/分钟")→ (数量, 是否每分钟速率)。
@@ -433,7 +480,7 @@ class FlowGraph:
         self.items: set[str] = set()
         self.recipes: set[str] = set()
         self._bipartite()
-        self._contract_pass_through()
+        contract_pass_through(self.edges, self.items, set(self.targets))
 
     # -- 构造期推导 -----------------------------------------------------------
     def _net_flows(self) -> dict[str, Fraction]:
@@ -498,27 +545,6 @@ class FlowGraph:
                                                           + n * s.count)
         self.items.update(gas for gas, _rid in self.upkeep_in)
 
-    def _contract_pass_through(self) -> None:
-        """收缩:恰好一进一出的物品节点并入上下游配方直连边(量并入合并边)。"""
-        target_ids = set(self.targets)
-        changed, passes = True, 0
-        while changed and passes < 50:
-            changed, passes = False, passes + 1
-            for i in sorted(self.items):
-                if i in target_ids:
-                    continue
-                ins = [(s, d) for (s, d) in self.edges if d == "I_" + i and s.startswith("R_")]
-                outs = [(s, d) for (s, d) in self.edges if s == "I_" + i and d.startswith("R_")]
-                if len(ins) != 1 or len(outs) != 1:
-                    continue
-                rin, rout = ins[0][0], outs[0][1]
-                through = self.edges[outs[0]]
-                del self.edges[ins[0]], self.edges[outs[0]]
-                self.items.discard(i)
-                self.edges[(rin, rout)] = self.edges.get((rin, rout), Fraction(0)) + through
-                changed = True
-                break
-
     # -- 查询 -----------------------------------------------------------------
     def _sorted_leaves(self) -> list[tuple[tuple[str, str], Fraction]]:
         """需求原料清单:((物品, 来源类型), 数量),按数量降序。"""
@@ -565,30 +591,29 @@ class FlowGraph:
         return lines
 
     def mermaid(self) -> str:
-        """产出链路图(mermaid flowchart LR):物品节点按来源取形,维持边单列。"""
+        """产出链路图(mermaid flowchart LR):物品节点按来源取形,维持边单列;
+        收缩与发射经共享 contract_pass_through/render_flow_mermaid。"""
         target_ids = set(self.targets)
         produced = {s.id for r in self.recipes_by_id.values()
                     if not r.id.startswith(RECYCLER_PREFIX) for s in r.produce_items}
-        lines = ["flowchart LR"]
+        nodes: list[tuple[str, str, str]] = []
         for i in sorted(self.items):
             net = self.flows.get(i, Fraction(0))
             if i in target_ids:
-                lines.append(f"  I_{i}((\"{name_of(i)}<br/>目标 ×{_fmt_qty(self.targets[i])}\"))")
+                nodes.append((f"I_{i}", f"{name_of(i)}<br/>目标 ×{fmt_frac(self.targets[i])}", "circle"))
             elif net < 0 and i not in produced:
-                lines.append(f"  I_{i}([\"{name_of(i)} ×{_fmt_qty(-net)}\"])")
+                nodes.append((f"I_{i}", f"{name_of(i)} ×{fmt_frac(-net)}", "round"))
             elif net < 0:
-                lines.append(f"  I_{i}[[\"{name_of(i)} ×{_fmt_qty(-net)}\"]]")
+                nodes.append((f"I_{i}", f"{name_of(i)} ×{fmt_frac(-net)}", "data"))
             else:
-                lines.append(f"  I_{i}[\"{name_of(i)}\"]")
+                nodes.append((f"I_{i}", name_of(i), "box"))
         for rid in sorted(self.recipes):
             r = self.recipes_by_id[rid]
-            label = r.machine_name or r.name
-            lines.append(f"  R_{rid}[\"{label}<br/>{rid}\"]")
-        for (src, dst), qty in sorted(self.edges.items()):
-            lines.append(f"  {src} -->|\"×{_fmt_qty(qty)}\"| {dst}")
-        for (gas, rid), q in sorted(self.upkeep_in.items()):
-            lines.append(f"  I_{gas} -->|\"维持 ×{_fmt_qty(q)}\"| R_{rid}")
-        return "\n".join(lines)
+            nodes.append((f"R_{rid}", f"{r.machine_name or r.name}<br/>{rid}", "box"))
+        edges = [(src, dst, f"×{fmt_frac(qty)}") for (src, dst), qty in sorted(self.edges.items())]
+        edges += [(f"I_{gas}", f"R_{rid}", f"维持 ×{fmt_frac(q)}")
+                  for (gas, rid), q in sorted(self.upkeep_in.items())]
+        return render_flow_mermaid(nodes, edges)
 
     def summary(self, target_label: str, per_min: bool = False) -> str:
         """控制台摘要:目标/原料清单 + 产出(含副产物) + 制造步骤 + 设备 + 环境 + 链路图。"""
