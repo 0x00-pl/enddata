@@ -2,9 +2,9 @@
   "repos": {
     "rmxlinux/EndfieldData": {
       "branch": "main",
-      "sha": "ef902ef1c",
-      "date": "2026-09-08",
-      "subject": "Update 9/8"
+      "sha": "8c5305bef",
+      "date": "2026-09-24",
+      "subject": "Update 9/24; Add ExtendData/FacBone"
     },
     "AndreaFrederica/jei-web": {
       "branch": "master",
@@ -26,9 +26,9 @@
     },
     "555me/EndfieldAssets": {
       "branch": "main",
-      "sha": "cbca0c6e",
-      "date": "2026-09-02",
-      "subject": "9764758"
+      "sha": "cbee0e2b",
+      "date": "2026-10-08",
+      "subject": "10731330"
     },
     "DeftSolutions-dev/IL2CPP-Dumper": {
       "branch": "main",
@@ -37,9 +37,9 @@
       "subject": "Add Arknights Endfield 1.2.4 sample dumps"
     }
   },
-  "updatedAt": "2026-09-19T11:06:43+00:00",
+  "updatedAt": "2026-10-08T05:16:29+00:00",
   "game": {
-    "build": "initial_10024360-6_main_10024360-6",
-    "checkedAt": "2026-09-16T10:30:07+00:00"
+    "build": "initial_10731330-8_main_10731330-8",
+    "checkedAt": "2026-10-08T05:10:21+00:00"
   }
 }
