@@ -43,7 +43,9 @@
     ① simulate()   驱动 GachaPool.pull() 的规则直演(固定种子可复现)
     ② 解析函数     逐抽概率表 + 「当期干员首达」分布 DP + 赠送十连并入;
                    全图鉴抽数 = 单池当期首达分布卷积(未计顺路获得的上界)
-    ③ run()        控制台输出对拍偏差,报告写入 reports/gacha-analysis.md
+    ③ run()        控制台输出对拍偏差,报告写入 reports/gacha-analysis.md;
+                   --plot 另出集齐概率图与逐版本「累计供给 ÷ 平铺期望」图
+                   (零氪全勤 / 大小月卡,reports/gacha-supply-ratio.svg)
 
 抽卡策略:策略函数 strategy(pool, g) -> bool 以「当期卡池状态(大保底计数
 pulls 等)+ 全局状态(已拥有干员 owned、累计小保底 pity)」决定本抽是否继续,
@@ -57,12 +59,13 @@ run_banner() 按策略驱动一个卡池;内置 strategy_until_owned(图鉴:拿�
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
-from itertools import accumulate
+from itertools import accumulate, pairwise
 from pathlib import Path
 
 from tools.tables import DATA_DIR, REPORTS_DIR
@@ -83,17 +86,23 @@ COLLECTION_TRIALS = 8_000     # 全图鉴抽数模拟次数
 REPORT_PATH = REPORTS_DIR / "gacha-analysis.md"
 # 小月卡与大月卡(通行证)数值;版本天数由上线日期表推导
 VERSION_DAYS = 42             # 兜底:最新版本的天数估算(无后续日期可推时)
-PASS_DAILY_CRYSTAL = 200      # 小月卡每日嵌晶玉(与天数相关)
+PASS_DAILY_CRYSTAL = 200      # 小月卡每日嵌晶玉(ShopMonthlyPassRewardTable:200/天)
+PASS_DAILY_STONE = 0.4        # 小月卡签到赠源石(个/天;社区统计 12 个/30 天 —— 苏祁风
+                              # 8 个/22 天、呆鹅锤子 16 个/42 天、一图流 ⌊12/30×天数⌋;
+                              # 静态表仅见每日 200 玉,签到源石未见于表)
 CRYSTAL_PER_PULL = 500        # 每次寻访所需嵌晶玉
 STONE_PER_PULL = 75           # 1 衍质源石 = 75 嵌晶玉
 PASS_PROTOCOL_REFUND = 36     # 协议定制(大小月卡独有):返还衍质源石×36
-# 版本上线日期(社区资料/估算;锚点:2026-01-24 开服、2026-02-24 信使池结束、
-# 2026-08-20 前后 1.5 开放——与 1.4 统计 09-01 完结吻合)。版本天数由相邻
-# 上线日期差推导,日期偏差会直接传导到小月卡累计。
+# 版本上线日期 = 官方「版本更新说明」/维护预告的维护日(均 06:00–12:00 停机,
+# UTC+8):开服 2026-01-22(定档宣传片公布)、新潮起,故渊离 03-12、春晓时 04-17、
+# 寻遗散记 06-05、向渊行 07-16、雪凇幽梦 09-02、丹青渡 10-15、穿越甚大蘑境与
+# 你相逢 11-25。版本天数由相邻上线日期差推导,日期偏差会直接传导到小月卡累计。
+# 小版本号不单列:1.5 的下半更新(09-24,「绚丽异彩」重构寻访开启)并入 1.5,
+# 卡池入 POOLS["1.5"],福利入 VERSION_FREE_PULLS["1.5"]。
 VERSION_START_DATES: dict[str, str] = {
-    "1.0": "2026-01-24", "1.1": "2026-03-05", "1.2": "2026-04-16",
-    "1.3": "2026-05-28", "1.4": "2026-07-09", "1.5": "2026-08-20",
-    "1.5.2": "2026-09-17",
+    "1.0": "2026-01-22", "1.1": "2026-03-12", "1.2": "2026-04-17",
+    "1.3": "2026-06-05", "1.4": "2026-07-16", "1.5": "2026-09-02",
+    "1.6": "2026-10-15", "1.7": "2026-11-25",
 }
 
 
@@ -417,7 +426,11 @@ class RerunGacha(LimitedGacha):     # type 4 复刻寻访(官方「重构寻访�
     # 随抽存档(progress_in_global = True)。
     progress_in_global = True
     quota_base = 1                  # 特殊寻访:每寻访额外 +1 基础配额(重构寻访同规)
-    extraTenGrantAt = 90            # 复刻池 90 抽再赠加急招募十连(30/60/90 三档)
+    extraTenGrantAt = 90            # 复刻池 90 抽再赠加急招募十连(30/60/90 三档,源表
+    #                               # type 4 freeTenPullRewardPullCount;60 档沿用基类
+    #                               # nextTenTicketAt —— testimonialPullCount=0 不发
+    #                               # 下期券:复刻池不进下期券链、next_pool_id 恒空,
+    #                               # 由 _grant() 末位分支回退为赠送十连)
     sign_in_tickets = 0             # 复刻池无签到当期凭证
     banner_tickets = 0              # 复刻池无可购当期券
 
@@ -519,31 +532,88 @@ POOLS: dict[str, list[GachaPool]] = {
                      guarantee_id="chr_0035_liino",                     # 梨诺
                      rateup_ids=("chr_0032_lizhiyan", "chr_0033_camille")),
     ],
+    # 1.5 起按官方开放公告的开启时间排序(复刻池与限定池时间上可重叠;复刻池
+    # 不进全图鉴主路径,仅单池模拟口径)。小版本号不单列,其卡池并入所属大版本
     "1.5": [
         LimitedGacha(pool_id="special_1_5_1", name="冬猎",
                      guarantee_id="chr_0034_typhoea",                   # 提弗洛斯
                      rateup_ids=("chr_0035_liino", "chr_0032_lizhiyan")),
-    ],
-    "1.5.2": [
+        # 1.5 下半 09-24 更新:「绚丽异彩」重构寻访 09-24 12:00 开启
         RerunGacha(pool_id="rerun_chr_yvonne", name="绚丽异彩",
-                   guarantee_id="chr_0017_yvonne",                      # 伊冯(复刻)
-                   standard_ids=("chr_0009_azrila", "chr_0015_lifeng",
-                                 "chr_0025_ardelia", "chr_0029_pograni")),
+                   guarantee_id="chr_0017_yvonne"),                       # 伊冯(复刻)
+    ],
+    "1.6": [
+        LimitedGacha(pool_id="special_1_6_1", name="万物更新",
+                     guarantee_id="chr_0036_jsspsi",                     # 祀
+                     rateup_ids=("chr_0034_typhoea", "chr_0035_liino")),
+        RerunGacha(pool_id="rerun_chr_tangtang", name="祖泉的新流",
+                   guarantee_id="chr_0027_tangtang"),                    # 汤汤(复刻)
+        LimitedGacha(pool_id="special_1_6_2", name="烟火邀星河",
+                     guarantee_id="chr_0037_minghe",                     # 明河
+                     rateup_ids=("chr_0036_jsspsi", "chr_0034_typhoea")),
+    ],
+    "1.7": [
+        LimitedGacha(pool_id="special_1_7_1", name="锻砧、行囊与蜜糖",
+                     guarantee_id="chr_0040_sweetpie",                   # 小刻
+                     rateup_ids=("chr_0037_minghe", "chr_0036_jsspsi")),
+        RerunGacha(pool_id="rerun_chr_aglina", name="致每一个飘游之愿",
+                   guarantee_id="chr_0013_aglina"),                     # 洁尔佩塔(复刻)
+        RerunGacha(pool_id="rerun_chr_wulfa", name="绯红瑰宝",
+                   guarantee_id="chr_0028_wulfa"),                      # 洛茜(复刻)
     ],
 }
 
-# 下期十连券绑定:按档期顺序,每个限定/复刻池的 60 抽档券对应下一个
-# 上线的限定类池(末位无下期,不发);联合寻访不发下期券。
-for _cur, _nxt in zip((p for pools in POOLS.values() for p in pools
-                       if isinstance(p, LimitedGacha)),
-                      [p for pools in POOLS.values() for p in pools
-                       if isinstance(p, LimitedGacha)][1:], strict=False):
+# 下期十连券绑定:按档期顺序,每个限定池的 60 抽档券对应下一个上线的限定池
+# (官方口径:寻访情报书于「下次特许寻访」开启后转化 —— 复刻/联合寻访不在此列;
+# 末位无下期,不发)。与 first_banners() 同口径。
+_chain = [p for pools in POOLS.values() for p in pools
+          if isinstance(p, LimitedGacha) and not isinstance(p, RerunGacha)]
+for _cur, _nxt in pairwise(_chain):
     _cur.next_pool_id = _nxt.pool_id
 
 
 # ---------------------------------------------------------------- 全勤资源
+# 各版本零氪全勤的「福利直送」抽数 = 状态③(福利直送货币的正常寻访 + 签到当期
+# 凭证 5/池 + 可购当期券 5/池),限定池可用口径:不含基础寻访凭证(仅「基础
+# 寻访」可用 —— 通行证免费档 2 张、源石配给 4 张、地区建设与调度商店所赠皆是,
+# 源 = BattlePassLevelTable / RewardTable 的 item_ticketgacha_standard_single;
+# 特许寻访凭证的表内零氪来源仅新手签到/新手任务,社区统计 1.2 起为 0)、武库
+# 配额(武器池)、保障配额兑换券与 30/60 档赠送(状态①②,由模拟产生)、直播/
+# 拉新等外部激励。折算(源 = TableCfg):单抽 = 500 嵌晶玉(item_diamond)或
+# 1 张凭证(GachaCharPoolTypeTable.singlePullCostItem*),1 源石 = 75 嵌晶玉
+# (MoneyExchangeTable);当期凭证 = 每池 7 日签到 5 张 + 采购中心「集成配额
+# 交易」5 张(ShopGoodsTable:175 集成配额/张、限购 5);例行收入 = 日常
+# 200 玉/天(RewardTable reward_activation_1..5)+ 周常 500 玉/周
+# (reward_weekly_mission_1..4)。
+# 版本区间 = VERSION_START_DATES 相邻官方维护日。
+#   1.0–1.5:B 站「莫要轻言旦古」的「各版本与卡池抽数统计」(版本末统计;TapTap
+#       大道五十 2026-10-15 转载 taptap.cn/moment/859936033788135134,1.5 行另见
+#       其视频封面 bilibili.com/video/BV1rWxZ6AEXE;帖注「不算保障配额和武器
+#       配额、不算卡池 30/60 额外赠送」):每版 = 特许可用(嵌晶玉/源石/特许
+#       凭证)+ 当期凭证 —— 1.0 = 237+30、1.1 = 76+20、1.2 = 94+20(含辉光
+#       庆典联合池专属 10 张,平铺图鉴用不上)、1.3 = 62+20、1.4 = 91+20、
+#       1.5 = 68+10(复刻池无当期凭证);各版基础凭证 154/16/23/12/21/12 不计。
+#       交叉核对(同口径):一图流终末地攒抽计算器(ef.yituliu.cn/tools/
+#       gacha-calculator,含信用商店 25 玉/天)265.40 / 96.11 / 113.94 / 80.16 /
+#       111.85 / 77.61;B 站让你爱上学习(不计森空岛签到/信用商店)262.62 /
+#       93.99 / 111.29 / 75.56(1.0–1.3);次元啾啾 1.3 = 77.91、1.4 = 111.88。
+#       1.5 实测参照:苏祁风「V1.5(上)寻访资源汇总」(TapTap 844744789910881135,
+#       09-02 12:00–09-24 04:00)无氪 62 = 嵌晶玉 19290 + 寻访凭证 23(当期 10 +
+#       基础 13)+ 源石 6,按本口径为 49.5;梦然伊冯窗口 09.21–10.14(TapTap
+#       850873269367080875;前瞻备忘录,非实测)37.45;相加并扣重叠(3 天日常 +
+#       1 周周常 = 2.2)≈ 85,高出统计图的 7 抽主要来自梦然计开发者日志/版本问卷/
+#       预热签到/森空岛签到(2300 玉)与苏祁风计信用商店(440 玉)。
+#   1.6 = 92、1.7 = 65:统计图的 1.6 行未读出(封面裁切),取预估。
+#       1.6 = 一图流攒抽计算器(2026-12-17 读取:嵌晶玉 33481.75 + 源石 31 +
+#       当期 20 = 91.61;其 1.0–1.5 与统计图相差 ≤ 1.8 抽);交叉核对 呆鹅锤子
+#       版本初预估「约 89 + 12」(TapTap 860212177775102580:嵌晶玉 34905,已折
+#       源石 25;+12 为基础凭证;周常按 600/周估,较表内 500/周高 1.2 抽;不计
+#       信用商店)。1.7 = 呆鹅锤子版本初预估(TapTap 875359145966964086:嵌晶玉
+#       27705,已折源石 6;+12 为基础凭证;版本进行中,预估至 01-06);交叉核对
+#       白白风风呀 12-16「零氪折合 75.7~76.2 抽,含常驻 10 抽」。
 VERSION_FREE_PULLS: dict[str, int] = {
-    "1.0": 267, "1.1": 96, "1.2": 114, "1.3": 82, "1.4": 111, "1.5": 85,
+    "1.0": 267, "1.1": 96, "1.2": 114, "1.3": 82, "1.4": 111, "1.5": 78,
+    "1.6": 92, "1.7": 65,
 }
 
 
@@ -565,10 +635,10 @@ def total_free_pulls(version: str) -> int:
 
 def total_pass_pulls(version: str) -> int:
     """开服至 version(含),大小月卡玩家可获得的累计寻访次数:
-    零氪累计 + 小月卡(每日嵌晶玉 × 版本天数)+ 协议定制(+36 源石,
-    按 1:75 折算嵌晶玉后除以单抽消耗)。源石配给(−29/+32)零氪玩家同样
-    完成、已含在零氪统计,不重复计入。版本天数由 VERSION_START_DATES
-    相邻上线日期差推导(末版兜底 VERSION_DAYS)。"""
+    零氪累计 + 小月卡(每日嵌晶玉 × 版本天数 + 签到源石)+ 协议定制
+    (+36 源石),按 1:75 折算嵌晶玉后除以单抽消耗。源石配给(−29/+32)
+    零氪玩家同样完成、已含在零氪统计,不重复计入。版本天数由
+    VERSION_START_DATES 相邻上线日期差推导(末版兜底 VERSION_DAYS)。"""
     keys = [v for v in sorted(VERSION_FREE_PULLS, key=version_key)
             if version_key(v) <= version_key(version)]
     starts = {v: date.fromisoformat(d) for v, d in VERSION_START_DATES.items()}
@@ -582,7 +652,8 @@ def total_pass_pulls(version: str) -> int:
                      if version_key(s) > version_key(v)]
             days = ((starts[min(later, key=version_key)] - starts[v]).days
                     if later else VERSION_DAYS)
-        per_version = (days * PASS_DAILY_CRYSTAL / CRYSTAL_PER_PULL
+        per_version = (days * (PASS_DAILY_CRYSTAL
+                               + PASS_DAILY_STONE * STONE_PER_PULL) / CRYSTAL_PER_PULL
                        + PASS_PROTOCOL_REFUND * STONE_PER_PULL / CRYSTAL_PER_PULL)
         total += VERSION_FREE_PULLS[v] + per_version
     return round(total)
@@ -832,15 +903,23 @@ def collection_pmf() -> list[float]:
 
 def simulate_collection(trials: int = COLLECTION_TRIALS,
                         seed: int = DEFAULT_SEED,
-                        strategy: Strategy = strategy_until_owned_60
+                        strategy: Strategy = strategy_until_owned_60,
+                        by_version: dict[str, list[tuple[int, int]]] | None = None,
                         ) -> list[tuple[int, int, int]]:
     """全图鉴所需抽数模拟:按给定策略逐池抽取(strategy_until_owned = 每池
     抽到目标拿齐为止,120硬保底兜底),跨期继承 pity 与 owned
     (POOLS 单例,trial 前重置)。
     顺路获得的往期/常驻干员记入 owned,后续池目标已拥有时直接跳过。
     返回每 trial 的 (付费, 赠送, 总抽数) 样本 —— 直接取自 GachaGlobalState
-    的 paid_pulls/free_pulls/total_pulls 累计。"""
+    的 paid_pulls/free_pulls/total_pulls 累计。by_version 给定时顺带按版本边界
+    收集快照(版本 → 每 trial 一条 (累计总抽数, 累计免费券抽数),取在各版本
+    末位首发池抽完时):同一趟模拟即得逐版本平铺期望,见 supply_ratio_rows。"""
     plan = first_banners()
+    # 版本边界:各版本最后一个首发池(pool_id → 版本号)
+    firsts = {v: [p for p in pools if isinstance(p, LimitedGacha)
+                  and not isinstance(p, RerunGacha)]
+              for v, pools in POOLS.items()}
+    edge = {ps[-1].pool_id: v for v, ps in firsts.items() if ps}
     rng = random.Random(seed)
     samples: list[tuple[int, int, int]] = []
     for _ in range(trials):
@@ -849,6 +928,9 @@ def simulate_collection(trials: int = COLLECTION_TRIALS,
             pool.reset(g)
             pool.rng = rng
             run_banner(pool, strategy)
+            if by_version is not None and pool.pool_id in edge:
+                by_version.setdefault(edge[pool.pool_id], []).append(
+                    (g.total_pulls, g.free_pulls))
         samples.append((g.paid_pulls, g.free_pulls, g.total_pulls))
     return samples
 
@@ -1098,6 +1180,122 @@ def render_collection_chart(title: str,
     return out_path
 
 
+def supply_ratio_rows(by_version: dict[str, list[tuple[int, int]]]
+                      ) -> list[tuple[str, float, float, float]]:
+    """逐版本全勤对照(总抽数口径):每版本一行 (版本号, 平铺期望, 零氪全勤
+    供给, 大小月卡供给)。期望 = 该版本末位首发池抽完时的累计总抽数均值
+    (simulate_collection(by_version=…) 的快照);供给与 run() 画参考线同式 ——
+    福利直送 total_free_pulls / total_pass_pulls + 同一批快照的免费券均值 −
+    已含在福利直送里的当期券(签到 + 可购)。"""
+    rows = []
+    for v, snaps in sorted(by_version.items(), key=lambda kv: version_key(kv[0])):
+        expect = sum(t for t, _ in snaps) / len(snaps)
+        free = sum(f for _, f in snaps) / len(snaps)
+        excluded = sum(p.sign_in_tickets + BANNER_TICKETS
+                       for p in version_banners(v))
+        rows.append((v, expect, total_free_pulls(v) + free - excluded,
+                     total_pass_pulls(v) + free - excluded))
+    return rows
+
+
+def render_supply_ratio_chart(rows: Sequence[tuple[str, float, float, float]],
+                              out_path: Path) -> Path:
+    """逐版本「累计供给 ÷ 平铺期望」折线图(手写 SVG,零依赖):横轴版本号
+    (等距类目轴)、纵轴比例(以 100% 为中心上下对称、25% 一格);两条折线 =
+    零氪全勤 / 大小月卡(颜色同集齐概率图的参考线),100% 虚线 = 供给持平
+    平铺期望。各点标注比例(白色描边,压在线上仍可读):月卡供给恒不低于零氪,
+    故零氪标在点下方、月卡标在点上方;点带 <title> 悬停明细。
+    rows = supply_ratio_rows() 的输出。"""
+    w, h = 760, 460
+    ml, mr, mt, mb = 68, 24, 62, 52      # 左边距略宽:100% 刻度与纵轴标题同高
+    pw, ph = w - ml - mr, h - mt - mb
+    inset = 12.0                   # 首末版本点距纵轴/右边距
+    expects = [e for _, e, _, _ in rows]
+    ratios = [s / e for (_, _, z, p), e in zip(rows, expects, strict=True)
+              for s in (z, p)]
+    half = max(abs(r - 1.0) for r in ratios) * 1.1      # 留一成余量放标注
+    half = max(0.25, math.ceil(half / 0.25 - 1e-9) * 0.25)
+    y_lo, y_hi = max(0.0, 1.0 - half), 1.0 + half
+
+    def X(i: int) -> float:
+        return ml + inset + i * (pw - 2 * inset) / max(len(rows) - 1, 1)
+
+    def Y(r: float) -> float:
+        return mt + ph * (y_hi - r) / (y_hi - y_lo)
+
+    def tw(s: str) -> float:      # 图例排版用的近似字宽(CJK 12px、其余 6.5px)
+        return sum(12.0 if ord(c) > 0x2E7F else 6.5 for c in s)
+
+    grid: list[str] = []
+    for j in range(round(y_lo / 0.25), round(y_hi / 0.25) + 1):
+        t = j * 0.25
+        grid.append(f'<line x1="{ml}" y1="{Y(t):.1f}" x2="{w - mr}" '
+                    f'y2="{Y(t):.1f}" stroke="#e0e0e0"/>')
+        grid.append(f'<text x="{ml - 8}" y="{Y(t) + 4:.1f}" text-anchor="end" '
+                    f'font-size="12" fill="#444">{t:.0%}</text>')
+    for i in range(len(rows)):
+        grid.append(f'<line x1="{X(i):.1f}" y1="{mt + ph}" x2="{X(i):.1f}" '
+                    f'y2="{mt + ph + 5}" stroke="#bbb"/>')
+        grid.append(f'<text x="{X(i):.1f}" y="{mt + ph + 18}" '
+                    f'text-anchor="middle" font-size="12" fill="#444">'
+                    f'{rows[i][0]}</text>')
+    grid.append(f'<line x1="{ml}" y1="{Y(1.0):.1f}" x2="{w - mr}" '
+                f'y2="{Y(1.0):.1f}" stroke="#9e9e9e" stroke-width="1.5" '
+                f'stroke-dasharray="5,4"/>')
+
+    # (图例, 各版本供给, 颜色, 标注相对点的偏移):零氪在下方、月卡在上方
+    series = (("零氪全勤", [z for _, _, z, _ in rows], "#2e7d32", 17.0),
+              ("大小月卡", [p for _, _, _, p in rows], "#6a1b9a", -9.0))
+    body: list[str] = []
+    for _label, supplies, color, _dy in series:
+        pts = " ".join(f"{X(i):.1f},{Y(s / e):.1f}" for i, (s, e)
+                       in enumerate(zip(supplies, expects, strict=True)))
+        body.append(f'<polyline points="{pts}" fill="none" stroke="{color}" '
+                    f'stroke-width="2"/>')
+    for i, (v, e, *_rest) in enumerate(rows):
+        for label, supplies, color, dy in series:
+            ratio = supplies[i] / e
+            x, y = X(i), Y(ratio)
+            body.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" '
+                        f'fill="{color}"><title>{v}:{label} {supplies[i]:.0f} 抽 '
+                        f'÷ 平铺期望 {e:.0f} 抽 = {ratio:.1%}</title></circle>')
+            body.append(f'<text x="{x:.1f}" y="{y + dy:.1f}" '
+                        f'text-anchor="middle" font-size="12" font-weight="bold" '
+                        f'fill="{color}" stroke="#fff" stroke-width="3" '
+                        f'paint-order="stroke" stroke-linejoin="round">'
+                        f'{ratio:.0%}</text>')
+
+    legend = (("零氪全勤", "#2e7d32", ""), ("大小月卡", "#6a1b9a", ""),
+              ("100% = 供给持平平铺期望", "#9e9e9e", ' stroke-dasharray="5,4"'))
+    gap = 26.0
+    lx = (w - sum(24 + tw(t) for t, _, _ in legend) - gap * (len(legend) - 1)) / 2
+    for text, color, dash in legend:
+        body.append(f'<line x1="{lx:.1f}" y1="{mt - 20}" x2="{lx + 18:.1f}" '
+                    f'y2="{mt - 20}" stroke="{color}" stroke-width="2"{dash}/>')
+        body.append(f'<text x="{lx + 24:.1f}" y="{mt - 16}" font-size="12" '
+                    f'fill="#222">{text}</text>')
+        lx += 24 + tw(text) + gap
+
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+        f'viewBox="0 0 {w} {h}" font-family="sans-serif">'
+        f'<rect x="0" y="0" width="{w}" height="{h}" fill="#ffffff"/>'
+        f'<text x="{w / 2}" y="24" text-anchor="middle" font-size="16" '
+        f'fill="#111">零氪全勤 / 大小月卡:累计供给 ÷ 平铺期望抽数(按版本,'
+        f'总抽数口径)</text>{"".join(grid)}{"".join(body)}'
+        f'<text x="{ml + 12}" y="{mt + ph - 12}" font-size="11" fill="#666">'
+        f'注:供给 = 版本福利直送 + 游戏内免费券(模拟均值);'
+        f'期望 = 平铺全图鉴策略的模拟总抽数</text>'
+        f'<text x="{ml + pw / 2}" y="{h - 12}" text-anchor="middle" '
+        f'font-size="13" fill="#444">版本号(开服起累计)</text>'
+        f'<text x="16" y="{mt + ph / 2}" text-anchor="middle" font-size="13" '
+        f'fill="#444" transform="rotate(-90 16 {mt + ph / 2})">累计供给 ÷ 平铺期望</text>'
+        f'</svg>')
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(svg, encoding="utf-8")
+    return out_path
+
+
 # ---------------------------------------------------------------- 干员名
 _CHAR_NAMES: dict[str, str] = {}
 
@@ -1189,7 +1387,8 @@ def render_report(col_pmf: list[float],
         "| 总抽数 N | 解析上界(付费口径近似) | 模拟(总口径,含顺路/跳过) |",
         "|---|---|---|",
     ]
-    for n in (600, 700, 800, 850, 900, 1000, 1100, 1200, 1320):
+    bound = len(first_banners()) * LimitedGacha.hardGuarantee
+    for n in (*range(600, bound, 100), bound):
         a = col_cdf[n - 1] if n <= len(col_cdf) else 1.0
         s = sim_cdf[n - 1] if n <= len(sim_cdf) else 1.0
         lines.append(f"| ≤ {n} | {_pct(a)} | {_pct(s)} |")
@@ -1228,7 +1427,8 @@ def run(version: str | None = None, plot: bool = False,
 
     version 为目标版本或卡池(全勤对照截止版本;配合 --plot 指定统计范围),
     缺省取最新版本。plot=True 绘制集齐概率曲线(横坐标总寻访次数、
-    纵坐标集齐概率,SVG 零依赖)。
+    纵坐标集齐概率,SVG 零依赖),并输出逐版本「累计供给 ÷ 平铺期望」折线图
+    reports/gacha-supply-ratio.svg(零氪全勤 / 大小月卡两条线,全部版本)。
     method 选择概率计算方式:simulate = 状态机蒙特卡洛(默认,含顺路/
     跳过与下期券);analytic = 解析(卷积上界,快、保守);both = 两者都画。
     """
@@ -1255,9 +1455,10 @@ def run(version: str | None = None, plot: bool = False,
             print(f"  对拍  {key:<7} 模拟{DEFAULT_TRIALS}次(seed={DEFAULT_SEED}) "
                   f"max|Δpmf| = {diff:.4f}")
 
-    # 全图鉴所需抽数(解析上界 + 模拟)
+    # 全图鉴所需抽数(解析上界 + 模拟;模拟顺带按版本取快照,供 --plot 的供给比图)
     col_pmf = collection_pmf()
-    col_samples = simulate_collection()
+    by_version: dict[str, list[tuple[int, int]]] = {}
+    col_samples = simulate_collection(by_version=by_version)
     paid = [s[0] for s in col_samples]
     free = [s[1] for s in col_samples]
     total = [s[2] for s in col_samples]
@@ -1308,6 +1509,12 @@ def run(version: str | None = None, plot: bool = False,
                      if marks else "")
         print(f"  {path}(平铺全图鉴策略,{len(plan)} 个首发池,"
               f"方式 {method}{tail_note})")
+        # 逐版本供给比(全部版本,不随 version 截断):与上面的零氪/月卡参考线
+        # 同式,末点 = 参考线在最新版本的比值
+        ratio_path = render_supply_ratio_chart(
+            supply_ratio_rows(by_version),
+            REPORTS_DIR / "gacha-supply-ratio.svg")
+        print(f"  {ratio_path}(累计供给 ÷ 平铺期望,按版本)")
 
 
 def main(version: str | None = None, plot: bool = False,

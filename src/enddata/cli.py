@@ -118,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gacha_p.add_argument(
         "--plot", action="store_true",
-        help="绘制版本全图鉴集齐概率曲线(平铺策略,零依赖 SVG)",
+        help="绘制集齐概率曲线 + 逐版本「供给÷平铺期望」折线图(平铺策略,零依赖 SVG)",
     )
     gacha_p.add_argument(
         "--method", choices=("both", "analytic", "simulate"), default="simulate",
