@@ -49,16 +49,12 @@
   策略不可在免费段中断)。
   **抽卡策略**:`strategy(pool, g) -> bool` 以(当期卡池状态, 全局状态)决定本抽
   是否继续,`run_banner()` 按策略驱动;内置 `strategy_until_owned`(图鉴:拿齐
-  即停)。各版本全勤(零氪)免费抽数见 `VERSION_FREE_PULLS` 常量(限定池可用
-  口径:嵌晶玉/源石折算 + 特许寻访凭证 + 当期凭证,不含基础凭证、武库配额、
-  30/60 档赠送与外部激励;出处逐版注明 —— 1.0–1.5 取 B 站「莫要轻言旦古」
-  「各版本与卡池抽数统计」(版本末统计),1.6–1.7 取预估(一图流攒抽计算器 /
-  TapTap「呆鹅锤子」))与 `total_free_pulls(version)`,报告中作全勤对照;大小
-  月卡按版本天数 × (每日嵌晶玉 + 签到源石)+ 协议定制返还源石估算
-  (`total_pass_pulls(version)`,天数取
-  `VERSION_START_DATES` 相邻官方维护日之差),概率图上与
-  零氪线一并画出并标注与期望的差。版本列表不单列小版本号(1.5 下半的卡池、
-  福利并入 1.5)。`--plot` 另出逐版本「累计供给 ÷ 平铺期望」折线图
+  即停)。各版本全勤免费抽数取自供给表 **gacha_count_pulls.py**(见下):
+  `VERSION_FREE_PULLS` = 口径「零氪」逐版本四舍五入,`total_free_pulls(version)`
+  为开服至该版的累计,报告中作全勤对照;`total_pass_pulls(version)` 为口径
+  「大小月卡」的累计(= 零氪 + 表内「月卡」「大月卡」两类),概率图上与零氪线
+  一并画出并标注与期望的差。版本列表不单列小版本号(1.5 下半的卡池、福利并入
+  1.5)。`--plot` 另出逐版本「累计供给 ÷ 平铺期望」折线图
   `reports/gacha-supply-ratio.svg`(`supply_ratio_rows`:全图鉴模拟按版本边界
   取快照得各版本平铺期望,供给与参考线同式;`render_supply_ratio_chart`
   手写 SVG)。
@@ -69,6 +65,29 @@
   复刻池为重复获取机会不占主路径)。参考结论:单池当期干员首达期望 ~79.3 付费抽;
   按逐池顺序收集时「前两期同池提升」对全图鉴期望几乎无影响(顺路命中的往期
   干员均已拥有)。
+
+- **gacha_count_pulls.py — 全勤资源供给表**(`enddata analysis gacha_pulls
+  [--caliber 口径] [--include 类别,…] [--exclude 类别,…]`):逐版本 × 逐类别的
+  **限定抽数**大表 `SUPPLY`(版本 → `VersionSupply`;数值 = 限定寻访可用抽数:玉 ÷
+  500、源石 × 75 ÷ 500、凭证 1 张 = 1 抽;基础凭证进不了限定池,不录)。类别登记在
+  类属性 `VersionSupply.CATEGORIES`(日常周常 / 通行证 / 常驻任务 / 限时任务 / 探索 /
+  基建 / 邮件 / 杂项 / 信用商店 / 预热签到 / 特许凭证 / 当期凭证 / 未分项 / 月卡 /
+  大月卡);录入值为数值即普通类别,为 `{名称: 限定抽}` 即任务组(条目名 =
+  「组.名称」,如 常驻任务 {主线, 支线, 角色任务} / 限时任务 {活动}),不另设组
+  登记表。构造 = `VersionSupply(days=版本天数, 类别=数值, 常驻任务={…}, …)`,月卡
+  两类缺省按版本天数推算(小月卡 = 每日嵌晶玉 + 签到源石,大月卡 = 协议定制返还
+  源石),显式传入则优先。**口径 = 类的方法**,`VersionSupply.CALIBERS` 按名索引:
+  `f2p_pulls()` 零氪(所有 − 月卡 − 大月卡 − 信用商店)、`pass_pulls()` 大小月卡、
+  `f2p_credit_pulls()` 零氪含信用商店、`total_pulls()` 所有、`permanent_pulls()`
+  常驻任务、`limited_pulls()` 限时任务 —— 每种口径各写一个方法,新口径加一个方法
+  并登记进 `CALIBERS` 即可;任意取舍用 `count(include, exclude)`(名字可写类别或
+  「组.名称」),`included(caliber)` 反查某口径计入的条目。
+  `count_pulls(VersionSupply.f2p_pulls)` 把某个口径方法套到全部版本。数据来源
+  (主源 = B 站「莫要轻言旦古」版本末统计的统计表与逐项一图流;交叉核对一图流攒抽
+  计算器 / 让你爱上学习 / 次元啾啾)与录入规则注明在表上方;新版本在 `SUPPLY` 加
+  一个 `VersionSupply`,新类别在 `CATEGORIES` 加一个名字,新任务在任务组里加一项
+  (录入与取舍名单都校验,未登记的名字直接报错)。`gacha.py` 的全勤对照取自本表。
+  单元测试见 `tests/test_gacha_count_pulls.py`。
 
 - **recipe_calc.py + solvers/ — 配方用料求解**(`enddata analysis recipe [ITEM] [QTY] [--have 物品,…] [--recipe 物品=配方ID …] [--solver z3] [--no-byproducts] [--json]`):
   给定最终产物与数量求解用料需求,直到采集类最初用料(无产出配方或

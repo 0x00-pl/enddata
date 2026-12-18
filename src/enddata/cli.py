@@ -12,6 +12,7 @@
     enddata analysis recipe 铁制零件 10         # 配方用料倒推(z3 求解):产物 → 原料清单
     enddata analysis machine                   # 配方 → 机器映射:机器清单/明细 + 供电与环境容量警告(不求解)
     enddata analysis machine --solve s.json    # 接入 recipe --solve-out 的 SolveResult JSON,推导占用并校验容量
+    enddata analysis gacha_pulls --exclude 月卡  # 全勤资源供给表:逐版本 × 逐类别的限定抽数,按口径(类别取舍)汇总
     enddata idmap build                         # 扫描 rmxlinux 源,重建 data/id_map/ 关联规则产物
     enddata idmap relate <file#path>            # 按定位符返回同组定位符列表(path 列表)
     enddata version --record
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 import argparse
 
-from analysis import gacha, machine_map, recipe_calc, team_comp
+from analysis import gacha, gacha_count_pulls, machine_map, recipe_calc, team_comp
 from analysis import solvers as recipe_solvers
 from collection import (
     build_all,
@@ -105,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="进阶分析:基于 data/ 数据集二次计算(产物入 data/analysis/ 与 reports/)",
     )
     ana_sub = ana.add_subparsers(dest="analysis_target", required=True,
-                                 metavar="{team,gacha,recipe,machine}")
+                                 metavar="{team,gacha,gacha_pulls,recipe,machine}")
     ana_sub.add_parser(
         "team", help="配队分析:技能/天赋/潜能的需求与产出资源解析 → reports/team-analysis.md",
     )
@@ -124,6 +125,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--method", choices=("both", "analytic", "simulate"), default="simulate",
         help="概率计算方式:simulate=状态机蒙特卡洛(默认,含顺路/跳过与下期券);"
              "analytic=解析卷积上界(快、保守);both=两者都画",
+    )
+    pulls_p = ana_sub.add_parser(
+        "gacha_pulls",
+        help="全勤资源供给表:逐版本 × 逐类别的限定抽数,按口径(类别取舍)汇总 → 控制台",
+    )
+    pulls_p.add_argument(
+        "--caliber", default=None, metavar="口径",
+        help=f"以预设口径为底(缺省 = 所有类别);可选:"
+             f"{'/'.join(gacha_count_pulls.VersionSupply.CALIBERS)}",
+    )
+    pulls_p.add_argument(
+        "--include", default="", metavar="类别,…", help="在口径上加入的类别(逗号分隔)",
+    )
+    pulls_p.add_argument(
+        "--exclude", default="", metavar="类别,…",
+        help="从口径中剔除的类别(逗号分隔),如 信用商店,月卡",
     )
     recipe_p = ana_sub.add_parser(
         "recipe", help="配方用料倒推:最终产物 → 最初用料/--have 清单(自动绕开循环依赖)",
@@ -216,6 +233,8 @@ def main(argv=None) -> None:
             team_comp.main()
         elif args.analysis_target == "gacha":
             gacha.main(args.version, args.plot, args.method)
+        elif args.analysis_target == "gacha_pulls":
+            gacha_count_pulls.main(args.caliber, args.include, args.exclude)
         elif args.analysis_target == "recipe":
             recipe_calc.main(args.item, args.qty, args.have, args.json,
                              args.recipe, args.solver, args.byproducts, args.solve_out,

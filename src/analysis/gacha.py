@@ -64,10 +64,11 @@ import random
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from itertools import accumulate, pairwise
 from pathlib import Path
 
+from analysis.gacha_count_pulls import VersionSupply, count_pulls
 from tools.tables import DATA_DIR, REPORTS_DIR
 
 # ---------------------------------------------------------------- 常量
@@ -84,26 +85,6 @@ DEFAULT_SEED = 20260918       # 模拟固定种子(可复现,对拍口径稳定)
 DEFAULT_TRIALS = 30_000       # 单池保底分布模拟次数
 COLLECTION_TRIALS = 8_000     # 全图鉴抽数模拟次数
 REPORT_PATH = REPORTS_DIR / "gacha-analysis.md"
-# 小月卡与大月卡(通行证)数值;版本天数由上线日期表推导
-VERSION_DAYS = 42             # 兜底:最新版本的天数估算(无后续日期可推时)
-PASS_DAILY_CRYSTAL = 200      # 小月卡每日嵌晶玉(ShopMonthlyPassRewardTable:200/天)
-PASS_DAILY_STONE = 0.4        # 小月卡签到赠源石(个/天;社区统计 12 个/30 天 —— 苏祁风
-                              # 8 个/22 天、呆鹅锤子 16 个/42 天、一图流 ⌊12/30×天数⌋;
-                              # 静态表仅见每日 200 玉,签到源石未见于表)
-CRYSTAL_PER_PULL = 500        # 每次寻访所需嵌晶玉
-STONE_PER_PULL = 75           # 1 衍质源石 = 75 嵌晶玉
-PASS_PROTOCOL_REFUND = 36     # 协议定制(大小月卡独有):返还衍质源石×36
-# 版本上线日期 = 官方「版本更新说明」/维护预告的维护日(均 06:00–12:00 停机,
-# UTC+8):开服 2026-01-22(定档宣传片公布)、新潮起,故渊离 03-12、春晓时 04-17、
-# 寻遗散记 06-05、向渊行 07-16、雪凇幽梦 09-02、丹青渡 10-15、穿越甚大蘑境与
-# 你相逢 11-25。版本天数由相邻上线日期差推导,日期偏差会直接传导到小月卡累计。
-# 小版本号不单列:1.5 的下半更新(09-24,「绚丽异彩」重构寻访开启)并入 1.5,
-# 卡池入 POOLS["1.5"],福利入 VERSION_FREE_PULLS["1.5"]。
-VERSION_START_DATES: dict[str, str] = {
-    "1.0": "2026-01-22", "1.1": "2026-03-12", "1.2": "2026-04-17",
-    "1.3": "2026-06-05", "1.4": "2026-07-16", "1.5": "2026-09-02",
-    "1.6": "2026-10-15", "1.7": "2026-11-25",
-}
 
 
 # ---------------------------------------------------------------- 状态与结果
@@ -573,47 +554,14 @@ for _cur, _nxt in pairwise(_chain):
 
 
 # ---------------------------------------------------------------- 全勤资源
-# 各版本零氪全勤的「福利直送」抽数 = 状态③(福利直送货币的正常寻访 + 签到当期
-# 凭证 5/池 + 可购当期券 5/池),限定池可用口径:不含基础寻访凭证(仅「基础
-# 寻访」可用 —— 通行证免费档 2 张、源石配给 4 张、地区建设与调度商店所赠皆是,
-# 源 = BattlePassLevelTable / RewardTable 的 item_ticketgacha_standard_single;
-# 特许寻访凭证的表内零氪来源仅新手签到/新手任务,社区统计 1.2 起为 0)、武库
-# 配额(武器池)、保障配额兑换券与 30/60 档赠送(状态①②,由模拟产生)、直播/
-# 拉新等外部激励。折算(源 = TableCfg):单抽 = 500 嵌晶玉(item_diamond)或
-# 1 张凭证(GachaCharPoolTypeTable.singlePullCostItem*),1 源石 = 75 嵌晶玉
-# (MoneyExchangeTable);当期凭证 = 每池 7 日签到 5 张 + 采购中心「集成配额
-# 交易」5 张(ShopGoodsTable:175 集成配额/张、限购 5);例行收入 = 日常
-# 200 玉/天(RewardTable reward_activation_1..5)+ 周常 500 玉/周
-# (reward_weekly_mission_1..4)。
-# 版本区间 = VERSION_START_DATES 相邻官方维护日。
-#   1.0–1.5:B 站「莫要轻言旦古」的「各版本与卡池抽数统计」(版本末统计;TapTap
-#       大道五十 2026-10-15 转载 taptap.cn/moment/859936033788135134,1.5 行另见
-#       其视频封面 bilibili.com/video/BV1rWxZ6AEXE;帖注「不算保障配额和武器
-#       配额、不算卡池 30/60 额外赠送」):每版 = 特许可用(嵌晶玉/源石/特许
-#       凭证)+ 当期凭证 —— 1.0 = 237+30、1.1 = 76+20、1.2 = 94+20(含辉光
-#       庆典联合池专属 10 张,平铺图鉴用不上)、1.3 = 62+20、1.4 = 91+20、
-#       1.5 = 68+10(复刻池无当期凭证);各版基础凭证 154/16/23/12/21/12 不计。
-#       交叉核对(同口径):一图流终末地攒抽计算器(ef.yituliu.cn/tools/
-#       gacha-calculator,含信用商店 25 玉/天)265.40 / 96.11 / 113.94 / 80.16 /
-#       111.85 / 77.61;B 站让你爱上学习(不计森空岛签到/信用商店)262.62 /
-#       93.99 / 111.29 / 75.56(1.0–1.3);次元啾啾 1.3 = 77.91、1.4 = 111.88。
-#       1.5 实测参照:苏祁风「V1.5(上)寻访资源汇总」(TapTap 844744789910881135,
-#       09-02 12:00–09-24 04:00)无氪 62 = 嵌晶玉 19290 + 寻访凭证 23(当期 10 +
-#       基础 13)+ 源石 6,按本口径为 49.5;梦然伊冯窗口 09.21–10.14(TapTap
-#       850873269367080875;前瞻备忘录,非实测)37.45;相加并扣重叠(3 天日常 +
-#       1 周周常 = 2.2)≈ 85,高出统计图的 7 抽主要来自梦然计开发者日志/版本问卷/
-#       预热签到/森空岛签到(2300 玉)与苏祁风计信用商店(440 玉)。
-#   1.6 = 92、1.7 = 65:统计图的 1.6 行未读出(封面裁切),取预估。
-#       1.6 = 一图流攒抽计算器(2026-12-17 读取:嵌晶玉 33481.75 + 源石 31 +
-#       当期 20 = 91.61;其 1.0–1.5 与统计图相差 ≤ 1.8 抽);交叉核对 呆鹅锤子
-#       版本初预估「约 89 + 12」(TapTap 860212177775102580:嵌晶玉 34905,已折
-#       源石 25;+12 为基础凭证;周常按 600/周估,较表内 500/周高 1.2 抽;不计
-#       信用商店)。1.7 = 呆鹅锤子版本初预估(TapTap 875359145966964086:嵌晶玉
-#       27705,已折源石 6;+12 为基础凭证;版本进行中,预估至 01-06);交叉核对
-#       白白风风呀 12-16「零氪折合 75.7~76.2 抽,含常驻 10 抽」。
+# 各版本零氪全勤的「福利直送」抽数 = 状态③,取自供给表 gacha_count_pulls.py 的
+# 口径「零氪」:限定寻访可用的游戏内直送资源(嵌晶玉/源石、特许凭证、每池当期
+# 凭证 = 7 日签到 5 张 + 集成配额交易 5 张、邮件、例行收入等),不含信用商店、
+# 森空岛签到、基础凭证、月卡、兑换码等直播/拉新外部激励、武库配额(武器池),
+# 也不含保障配额兑换券与 30/60 档赠送(状态①②,由模拟产生);逐版本四舍五入。
+# 数据来源、逐项明细与其他口径见该模块。
 VERSION_FREE_PULLS: dict[str, int] = {
-    "1.0": 267, "1.1": 96, "1.2": 114, "1.3": 82, "1.4": 111, "1.5": 78,
-    "1.6": 92, "1.7": 65,
+    v: round(n) for v, n in count_pulls(VersionSupply.f2p_pulls).items()
 }
 
 
@@ -634,28 +582,16 @@ def total_free_pulls(version: str) -> int:
 
 
 def total_pass_pulls(version: str) -> int:
-    """开服至 version(含),大小月卡玩家可获得的累计寻访次数:
-    零氪累计 + 小月卡(每日嵌晶玉 × 版本天数 + 签到源石)+ 协议定制
-    (+36 源石),按 1:75 折算嵌晶玉后除以单抽消耗。源石配给(−29/+32)
-    零氪玩家同样完成、已含在零氪统计,不重复计入。版本天数由
-    VERSION_START_DATES 相邻上线日期差推导(末版兜底 VERSION_DAYS)。"""
-    keys = [v for v in sorted(VERSION_FREE_PULLS, key=version_key)
-            if version_key(v) <= version_key(version)]
-    starts = {v: date.fromisoformat(d) for v, d in VERSION_START_DATES.items()}
+    """开服至 version(含),大小月卡玩家可获得的累计寻访次数 = 零氪累计 + 供给表
+    「月卡」「大月卡」两类(小月卡 = 每日嵌晶玉 × 版本天数 + 签到源石,大月卡 =
+    协议定制返还源石)。源石配给(−29/+32)零氪玩家同样完成、已含在零氪统计,
+    不重复计入。"""
+    free = count_pulls(VersionSupply.f2p_pulls)
+    paid = count_pulls(VersionSupply.pass_pulls)
     total = 0.0
-    for i, v in enumerate(keys):
-        nxt = keys[i + 1] if i + 1 < len(keys) else None
-        if nxt:
-            days = (starts[nxt] - starts[v]).days
-        else:
-            later = [s for s in sorted(starts, key=version_key)
-                     if version_key(s) > version_key(v)]
-            days = ((starts[min(later, key=version_key)] - starts[v]).days
-                    if later else VERSION_DAYS)
-        per_version = (days * (PASS_DAILY_CRYSTAL
-                               + PASS_DAILY_STONE * STONE_PER_PULL) / CRYSTAL_PER_PULL
-                       + PASS_PROTOCOL_REFUND * STONE_PER_PULL / CRYSTAL_PER_PULL)
-        total += VERSION_FREE_PULLS[v] + per_version
+    for v in VERSION_FREE_PULLS:
+        if version_key(v) <= version_key(version):
+            total += VERSION_FREE_PULLS[v] + paid[v] - free[v]
     return round(total)
 
 
@@ -1128,6 +1064,24 @@ def render_collection_chart(title: str,
         return cdf_arr[i] + (cdf_arr[i + 1] - cdf_arr[i]) * (x - i)
 
     lines: list[str] = []
+    # 交点概率标注(12px 粗体):默认放在点的左上;全勤参考线贴近期望线时两个
+    # 标注会叠在一起,此时改放到点的右下(曲线在交点右上方,该处空白)
+    placed: list[tuple[float, float, float, float]] = []
+
+    def point_label(x: float, y: float, color: str, p: float) -> None:
+        text = f"{p:.0%}"
+        half = 7 * len(text) + 2               # 粗体数字/百分号的近似字宽
+        for lx, anchor, by in ((x - 7, "end", y - 8), (x + 7, "start", y + 16)):
+            box = ((lx - half, by - 10, lx, by + 3) if anchor == "end"
+                   else (lx, by - 10, lx + half, by + 3))
+            if not any(min(box[2], b[2]) - max(box[0], b[0]) > 2
+                       and min(box[3], b[3]) - max(box[1], b[1]) > 2 for b in placed):
+                break
+        placed.append(box)
+        lines.append(f'<text x="{lx:.1f}" y="{by:.1f}" '
+                     f'text-anchor="{anchor}" font-size="12" font-weight="bold" '
+                     f'fill="{color}">{text}</text>')
+
     for li, (_label, cdf_arr, color, expect, _fm) in enumerate(curves):
         pts = " ".join(f"{X(i):.1f},{Y(p):.1f}"
                        for i, p in enumerate(cdf_arr[:x_max]))
@@ -1140,9 +1094,7 @@ def render_collection_chart(title: str,
         if li == 0:                            # 主曲线:期望交点圆点 + 概率
             lines.append(f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="3.5" '
                          f'fill="{color}"/>')
-            lines.append(f'<text x="{ex - 7:.1f}" y="{ey - 8:.1f}" '
-                         f'text-anchor="end" font-size="12" font-weight="bold" '
-                         f'fill="{color}">{prob_at_c(main_cdf, expect):.0%}</text>')
+            point_label(ex, ey, color, prob_at_c(main_cdf, expect))
     for _mk_label, x, color, _note in marks:
         mx, my = X(min(x, x_max)), Y(prob_at_c(main_cdf, x))
         lines.append(f'<line x1="{mx:.1f}" y1="{mt}" x2="{mx:.1f}" '
@@ -1150,9 +1102,7 @@ def render_collection_chart(title: str,
         if x <= x_max:
             lines.append(f'<circle cx="{mx:.1f}" cy="{my:.1f}" r="3.5" '
                          f'fill="{color}"/>')
-            lines.append(f'<text x="{mx - 7:.1f}" y="{my - 8:.1f}" '
-                         f'text-anchor="end" font-size="12" font-weight="bold" '
-                         f'fill="{color}">{prob_at_c(main_cdf, x):.0%}</text>')
+            point_label(mx, my, color, prob_at_c(main_cdf, x))
 
     # 信息卡内容:图例行 + 期望行 + 参考线行
     for label, _c, color, _e, _fm in curves:
