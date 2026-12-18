@@ -183,6 +183,11 @@ def _tablecfg() -> dict:
     return load_json(PROJECT_ROOT / "config" / "sources.json")["sources"]["tablecfg"]
 
 
+def tablecfg() -> dict:
+    """tablecfg 主源配置(repo / branch / 目录),产物模块按需读取非单表数据时用。"""
+    return _tablecfg()
+
+
 # force 刷新时已核对过远端的仓库(每仓库每次运行至多一次,避免逐表重复网络往返)
 _fresh_repos: set[str] = set()
 

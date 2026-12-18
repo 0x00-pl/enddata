@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from collection import characters, enemies, equips, items, recipes, settlements, weapons
+from collection import characters, enemies, equips, items, recipes, settlements, tasks, weapons
 from tools import tables, versions
 from tools.datasource import PROJECT_ROOT, info, load_json
 from tools.tables import (
@@ -21,7 +21,7 @@ from tools.tables import (
     load_tables,
 )
 
-PRODUCT_MODULES = (characters, items, recipes, weapons, equips, enemies, settlements)
+PRODUCT_MODULES = (characters, items, recipes, weapons, equips, enemies, settlements, tasks)
 
 
 def run(force: bool = False) -> None:
@@ -41,6 +41,8 @@ def run(force: bool = False) -> None:
     if t is None:  # PRODUCT_MODULES 非空,正常不可达;防御性兜底
         raise RuntimeError("PRODUCT_MODULES 为空,i18n 未初始化")
     equips_payload = payloads["equips"]
+    # tasks 产物在写出时并回了历史条目(累计保留),规模按写出的产物统计
+    tasks_written = list(tasks.load_previous().values())
     meta = {
         "generatedAt": t0.isoformat(timespec="seconds"),
         "source": _source_info(),
@@ -54,6 +56,9 @@ def run(force: bool = False) -> None:
             "enemies": len(payloads["enemies"]),
             "equips": len(equips_payload["equips"]),
             "suits": len(equips_payload["suits"]),
+            "missions": sum(1 for e in tasks_written if e["set"] == "missions"),
+            "activities": sum(1 for e in tasks_written if e["set"] == "activities"),
+            "tasksRetired": sum(1 for e in tasks_written if not e["present"]),
         },
     }
     dump("meta", meta)
@@ -87,6 +92,7 @@ def _write_report(t0: datetime, meta: dict, payloads: dict, misses: int) -> None
 | 武器 weapons | {c["weapons"]} |
 | 装备 equips / 套装 suits | {c["equips"]} / {c["suits"]} |
 | 敌人 enemies | {c["enemies"]} |
+| 任务 tasks(任务 missions / 活动 activities;保留的旧条目 {c["tasksRetired"]}) | {c["missions"]} / {c["activities"]} |
 
 ## 产物位置
 

@@ -41,6 +41,7 @@ poetry run enddata collection characters                 # 离线生成干员数
 poetry run enddata collection characters --online        # 缺原始表时允许联网补抓
 poetry run enddata collection characters --force         # 核对远端 HEAD、有更新才增量拉取,随后本地重读(不逐表重新下载)
 poetry run enddata collection items                      # 只生成 items 数据集(离线;缺表报错)
+poetry run enddata collection tasks                      # 任务与活动数据集(名称 / 起止 / 奖励;快照里已移除的旧活动累计保留)
 poetry run enddata collection all --lang en              # 指定默认翻译语言构建(可选 CN/TC/EN/JP/KR/FR/DE/IT/MX/BR/RU/ID/TH/VN)
 poetry run enddata collection all                        # 依赖全部 collection,产出所有数据集与报告
 
@@ -117,7 +118,7 @@ enddata/
 │   │   └── cli.py              # collection {clone,fetch,all,<产物>} / analysis {team} / idmap {build,relate} / version
 │   ├── collection/         #   ① 数据采集:原始数据的收集 + 初步处理(按产物一个模块)
 │   │   ├── fetch.py            # 数据源仓库同步(sources/)+ 原始表按需加载
-│   │   ├── characters.py items.py recipes.py weapons.py equips.py enemies.py
+│   │   ├── characters.py items.py recipes.py weapons.py equips.py enemies.py settlements.py tasks.py
 │   │   └── build_all.py        # 统一入口:全部产物 + meta + 构建报告
 │   ├── analysis/           #   ② 进阶分析:基于 data/ 数据集二次计算(一个主题一个文件)
 │   │   └── team_comp.py        # 配队分析:技能/天赋/潜能的需求与产出资源解析 → reports/

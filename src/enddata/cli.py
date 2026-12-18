@@ -7,6 +7,7 @@
     enddata collection all --lang en           # 以英语为默认翻译语言构建全部数据集
     enddata collection items                   # 只生成 items 数据集(离线;缺表报错)
     enddata collection items --online          # 缺原始表时允许联网补抓
+    enddata collection tasks                  # 任务与活动数据集(名称/起止/奖励;累计保留旧活动)
     enddata collection characters --force      # 核对远端 HEAD、有更新才增量拉取,随后本地重读
     enddata analysis team                       # 配队分析:技能/天赋/潜能的需求与产出资源解析
     enddata analysis recipe 铁制零件 10         # 配方用料倒推(z3 求解):产物 → 原料清单
@@ -35,6 +36,7 @@ from collection import (
     items,
     recipes,
     settlements,
+    tasks,
     weapons,
 )
 from tools import id_links, tables, versions
@@ -48,6 +50,7 @@ PRODUCT_MODULES = {
     "equips": equips,
     "enemies": enemies,
     "settlements": settlements,
+    "tasks": tasks,
 }
 
 
@@ -76,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     coll_sub = coll.add_subparsers(
         dest="target",
         required=True,
-        metavar="{fetch,clone,all,characters,items,recipes,weapons,equips,enemies,settlements}",
+        metavar="{fetch,clone,all,characters,items,recipes,weapons,equips,enemies,settlements,tasks}",
     )
 
     clone_p = coll_sub.add_parser("clone", help="克隆/更新数据源仓库到 sources/")

@@ -280,6 +280,45 @@ endfield-calc 已实测验证);`consumeRateUpperLimit`(30,超供钳制)与
   (来自 `ActivityLimitedFormulaSettlementTable`)。物品侧视图见 items 的
   `settlementTrades`/`activityCoupons`(同一份源表,按物品聚合)。
 
+### tasks/ — 任务与活动
+按类别分两个子目录:`data/tasks/missions/<任务id>.json`(591)、
+`data/tasks/activities/<活动id>.json`(133),`index.json` 为两类 id 清单。
+- 任务:来源 `Json/MissionRuntimeAsset/<任务id>_meta.json`(任务类型 / 重要度 /
+  rewardId)× `TextTable`(`<任务id>_name`;没有该键的任务,任务名键在完整任务文件
+  `Json/MissionRuntimeAsset/<任务id>.json` 的 `missionName.key`,如委托「像差探索
+  计划Ⅰ」)× `RewardTable` × `ItemTable` × `MissionTypeInfoTable`(任务页签)×
+  `WeekRaidDelegateTable`(蚀像寻遗委托的类型 / 难度 / 奖励)。字段 `{id, set, name,
+  missionType, viewType, kind, importance, rewardId, rewards, gems, tickets,
+  acceptMode?, delegate?, characterStory?, present, firstSeen, lastSeen}`;`kind` 按页签
+  归为主线 / 探索 / 支线 / 活动 / 其他任务,与官方版本说明的归类逐名核对一致;
+  `missionType = 1` 是干员叙事任务链(官方称叙事活动,带 `characterStory`);`delegate`
+  是蚀像寻遗的委托(`{type 重要 / 研发 / 定向委托, difficulty, requires 前置任务}`),
+  委托不在任务页签里(`kind` 为「其他」),奖励配在委托表。主线任务自身的奖励只有养成
+  材料与衍质源石,**嵌晶玉不在任务奖励表里**,`gems = 0` 不代表没有可抽的资源(源石
+  按 1:75 折玉,由下游换算)。
+- 活动:来源 `ActivityTable` × `TimeRangeTable` × `ActivityTagTable` ×
+  `ActivityConditionalMultiStageTable` / `ActivityVersionGuideStageTable` /
+  `CheckInRewardTable`(分阶段)× `ActivityConditionalMultiStageCompleteConditionTable`
+  (阶段条件)× `SystemJumpTable`(活动页跳转参数里的任务清单)× `DungeonSeriesTable` /
+  `DungeonTable`(密境行者副本)× `SeasonTowerTable` / `SeasonTowerGameGroupTable`
+  (战争回响赛季)。字段 `{id, set, name, type, panel, instructionId, tags, sortId,
+  timeId, time{start, end, ranges}, overview?, stages?, missionIds?, spaceGroups?,
+  seasonTower?, rewardStatus, gems, tickets, rewardNote?, present, firstSeen,
+  lastSeen}`。`rewardStatus`:`overview`(奖励总览即合计)/ `stages`(各阶段之和)/
+  `missions`(关联任务链之和,干员叙事)/ `partial`(只有一部分)/ `none`(客户端表
+  没有奖励数据:刮刮乐由服务器下发、网页活动只有跳转链接、奖励经兑换商店发放);
+  `partial` / `none` 时 `gems = null` —— **缺数据不等于没有奖励,下游不得按 0 计**。
+- `rewards` 逐项 `{id, name, count}`;`gems` 为嵌晶玉数,`tickets` 按类别计寻访凭证
+  张数(`special` 特许 / `limited` 当期限定 / `ten` 十连特许 / `standard` 基础 /
+  `beginner` 启程)。
+- **累计保留**:数据源是 `--depth 1` 快照,过期活动会被后续版本移除(1.0 春节的
+  「宏运连连乐」在 2026-12-16 的快照里已不存在)。构建时先读回上一版产物,本次快照
+  没有的条目原样保留并标 `present = false`;`firstSeen` / `lastSeen` 是首次 / 最后
+  一次采到的数据源快照日期。注意 `data/` 不入库,删除 `data/` 会连同这些历史条目
+  一起丢失(首次构建只能采到当前快照里还有的内容)。
+- 消费方:`analysis/gacha_count_pulls.py --check` 把全勤资源供给表与本数据集逐条
+  对拍。
+
 ### weapons/ — 武器(多数据源综合)
 目录化输出:`index.json` 为轻量列表(不含潜能/天赋/升级/突破详情,列表页用);
 每把武器一个完整文件 `data/weapons/<weaponId>.json`:
