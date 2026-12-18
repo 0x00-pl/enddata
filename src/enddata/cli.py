@@ -8,6 +8,7 @@
     enddata collection items                   # 只生成 items 数据集(离线;缺表报错)
     enddata collection items --online          # 缺原始表时允许联网补抓
     enddata collection tasks                  # 任务与活动数据集(名称/起止/奖励;累计保留旧活动)
+    enddata analysis gacha_pulls --check      # 供给表 × 解包数据集对拍:逐条核对任务与活动的数额
     enddata collection characters --force      # 核对远端 HEAD、有更新才增量拉取,随后本地重读
     enddata analysis team                       # 配队分析:技能/天赋/潜能的需求与产出资源解析
     enddata analysis recipe 铁制零件 10         # 配方用料倒推(z3 求解):产物 → 原料清单
@@ -145,6 +146,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--exclude", default="", metavar="类别,…",
         help="从口径中剔除的类别(逗号分隔),如 信用商店,月卡",
     )
+    pulls_p.add_argument(
+        "--detail", action="store_true",
+        help="列出任务组内的各项(任务 / 活动名称);缺省只给任务组合计",
+    )
+    pulls_p.add_argument(
+        "--check", action="store_true",
+        help="改为打印与解包任务 / 活动数据集(data/tasks)的对拍报告:逐条核对任务与活动的"
+             "数额,列出解包数据集给不出 / 没有的条目;有不一致时以非零状态退出",
+    )
     recipe_p = ana_sub.add_parser(
         "recipe", help="配方用料倒推:最终产物 → 最初用料/--have 清单(自动绕开循环依赖)",
     )
@@ -237,7 +247,8 @@ def main(argv=None) -> None:
         elif args.analysis_target == "gacha":
             gacha.main(args.version, args.plot, args.method)
         elif args.analysis_target == "gacha_pulls":
-            gacha_count_pulls.main(args.caliber, args.include, args.exclude)
+            gacha_count_pulls.main(args.caliber, args.include, args.exclude, args.detail,
+                                   args.check)
         elif args.analysis_target == "recipe":
             recipe_calc.main(args.item, args.qty, args.have, args.json,
                              args.recipe, args.solver, args.byproducts, args.solve_out,
