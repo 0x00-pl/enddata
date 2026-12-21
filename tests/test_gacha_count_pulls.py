@@ -44,6 +44,9 @@ def test_table_categories_registered() -> None:
     assert list(SUPPLY) == ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]
     assert all(set(s.categories) <= set(VersionSupply.CATEGORIES) for s in SUPPLY.values())
     assert [s.days for s in SUPPLY.values()] == [49, 36, 49, 41, 48, 43, 41, 42]
+    # 探索 / 基建 / 邮件 / 杂项各版都按逐项表录成 {名称: 抽},不写汇总数
+    assert all(isinstance(s.categories[c], dict)
+               for s in SUPPLY.values() for c in ("探索", "基建", "邮件", "杂项"))
 
 
 def test_items_sum_to_expected_totals() -> None:
@@ -146,10 +149,13 @@ def test_first_versions_itemized() -> None:
     s = SUPPLY["1.0"]
     # 一图流「地区探索与建设」= 探索(地图 / 醚质 / 模拟空间 / 蚀像刻度与储藏箱)+ 基建;
     # 1.0 另含四号谷地:六图 28.99、醚质 6.45、模拟空间 1.78;建设等级 4.4、据点 1.12
+    assert isinstance(s.categories["探索"], dict)      # 1.0–1.2 分项逐项列出,不录总计
     assert s.count("探索") == pytest.approx(68.04)
+    assert s.count("探索.四号谷地·枢纽区") == pytest.approx(9.62)
     assert s.count("基建") == pytest.approx(7.84)
     assert s.count("邮件") == pytest.approx(4.9)
     assert s.count("杂项") == pytest.approx(48.02)     # 含权限等阶 9.0 / 档案采集 3.2 等
+    assert s.count("杂项.权限等阶奖励") == pytest.approx(9.0)
     assert s.count("日常周常") == pytest.approx(26.6)
     assert s.count("通行证") == pytest.approx(2.778)
     for v, daily, explore, infra, mail, misc in (
@@ -160,6 +166,7 @@ def test_first_versions_itemized() -> None:
         assert sv.count("通行证") == pytest.approx(2.778)
         assert sv.count("探索", "基建", "邮件", "杂项") == pytest.approx(
             explore + infra + mail + misc)
+        assert all(isinstance(sv.categories[c], dict) for c in ("探索", "基建", "邮件", "杂项"))
         assert "未分项" not in sv.categories
     # 版本末预热签到 500 玉(各 1 抽)归下一版,逐条记在限时任务里
     assert SUPPLY["1.1"].count("限时任务.清波将起签到") == pytest.approx(1.0)
@@ -218,7 +225,8 @@ def test_included_and_picked() -> None:
     assert isinstance(tasks, dict)
     f2p_items = s14.included("零氪")
     assert not {"月卡", "大月卡", "信用商店"} & f2p_items.keys()
-    assert {"常驻任务.主线任务·归途之始", "限时任务.宏运连连乐", "邮件"} <= f2p_items.keys()
+    assert {"常驻任务.主线任务·归途之始", "限时任务.宏运连连乐",
+            "邮件.更新补充", "杂项.干员试用"} <= f2p_items.keys()
     assert sum(f2p_items.values()) == pytest.approx(s14.f2p_pulls())
     assert set(s14.included("常驻任务")) == {f"常驻任务.{k}" for k in tasks}
     assert set(s14.included("所有")) == set(s14.items())
