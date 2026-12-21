@@ -290,8 +290,11 @@ endfield-calc 已实测验证);`consumeRateUpperLimit`(30,超供钳制)与
   `WeekRaidDelegateTable`(蚀像寻遗委托的类型 / 难度 / 奖励)。字段 `{id, set, name,
   missionType, viewType, kind, importance, rewardId, rewards, gems, tickets,
   acceptMode?, delegate?, characterStory?, present, firstSeen, lastSeen}`;`kind` 按页签
-  归为主线 / 探索 / 支线 / 活动 / 其他任务,与官方版本说明的归类逐名核对一致;
-  `missionType = 1` 是干员叙事任务链(官方称叙事活动,带 `characterStory`);`delegate`
+  归为主线 / 探索 / 支线 / 活动 / 其他任务,以游戏内页签为准(官方版本说明「全新剧情」
+  的归类多数一致,少数不同:1.2 同袍 / 重逢故人、1.4 刀剑无名·其一、1.7 重建家园
+  按页签归探索任务,1.6 开画大吉归支线任务);
+  `missionType = 1` 是干员叙事任务链(官方称叙事活动,带 `characterStory`);`missionType
+  = 4` 的隐藏剧情任务(如主线「准备工作」「破阵」)页签归其他但奖励里有源石;`delegate`
   是蚀像寻遗的委托(`{type 重要 / 研发 / 定向委托, difficulty, requires 前置任务}`),
   委托不在任务页签里(`kind` 为「其他」),奖励配在委托表。主线任务自身的奖励只有养成
   材料与衍质源石,**嵌晶玉不在任务奖励表里**,`gems = 0` 不代表没有可抽的资源(源石
