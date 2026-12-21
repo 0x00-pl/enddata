@@ -56,7 +56,7 @@
   一并画出并标注与期望的差。版本列表不单列小版本号(1.5 下半的卡池、福利并入
   1.5)。`--plot` 另出逐版本「累计供给 ÷ 平铺期望」折线图
   `reports/gacha-supply-ratio.svg`(`supply_ratio_rows`:全图鉴模拟按版本边界
-  取快照得各版本平铺期望,供给与参考线同式;`render_supply_ratio_chart`
+  取快照得各版本平铺期望,供给与参考线同式,只画已结束版本;`render_supply_ratio_chart`
   手写 SVG)。
   两套实现互相对拍:① `simulate()` 驱动 `pull()` 的规则直演(固定种子),
   ② 解析分布(逐抽概率表 + 首个UP首达 DP + 赠送十连并入;全图鉴抽数 = 单池
