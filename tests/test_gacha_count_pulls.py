@@ -22,6 +22,8 @@ from analysis.gacha_count_pulls import (
     _trial_pool,
     check_report,
     check_rows,
+    credit_shop,
+    daily_weekly,
     uncovered_activities,
     uncovered_missions,
     version_of,
@@ -30,10 +32,10 @@ from analysis.gacha_count_pulls import (
 
 # 不含月卡两类的合计(含信用商店,四舍五入)
 NO_CARD_TOTAL = {"1.0": 264, "1.1": 96, "1.2": 112, "1.3": 80, "1.4": 111,
-                 "1.5": 79, "1.6": 98, "1.7": 69}
-# 口径「零氪」的逐版本取值(四舍五入);任务与活动的数额经解包数据集逐条核对
-F2P_TOTAL = {"1.0": 263, "1.1": 95, "1.2": 111, "1.3": 79, "1.4": 110, "1.5": 78,
-             "1.6": 97, "1.7": 67}
+                 "1.5": 78, "1.6": 98, "1.7": 68}
+# 口径「零氪」的逐版本取值(四舍五入,含信用商店);任务与活动经解包数据集逐条核对
+F2P_TOTAL = {"1.0": 264, "1.1": 96, "1.2": 112, "1.3": 80, "1.4": 111, "1.5": 78,
+             "1.6": 98, "1.7": 68}
 
 
 def _rounded(pulls: dict[str, float]) -> dict[str, int]:
@@ -47,6 +49,10 @@ def test_table_categories_registered() -> None:
     # 探索 / 基建 / 邮件 / 杂项各版都按逐项表录成 {名称: 抽},不写汇总数
     assert all(isinstance(s.categories[c], dict)
                for s in SUPPLY.values() for c in ("探索", "基建", "邮件", "杂项"))
+    # 日常周常 / 信用商店:各版都按版本天数用同一公式回填
+    for s in SUPPLY.values():
+        assert s.count("日常周常") == pytest.approx(daily_weekly(s.days))
+        assert s.count("信用商店") == pytest.approx(credit_shop(s.days))
 
 
 def test_items_sum_to_expected_totals() -> None:
@@ -202,14 +208,13 @@ def test_detail_rows_mix_group_and_plain() -> None:
 
 def test_calibers() -> None:
     assert list(VersionSupply.CALIBERS) == [
-        "零氪", "大小月卡", "零氪+信用商店", "所有", "常驻任务", "限时任务"]
+        "零氪", "大小月卡", "所有", "常驻任务", "限时任务"]
     for s in SUPPLY.values():
         total = s.total_pulls()
-        cards, credit = s.count("月卡", "大月卡"), s.count("信用商店")
+        cards = s.count("月卡", "大月卡")
         assert VersionSupply.CALIBERS["所有"](s) == pytest.approx(total)
-        assert VersionSupply.CALIBERS["零氪"](s) == pytest.approx(total - cards - credit)
-        assert VersionSupply.CALIBERS["大小月卡"](s) == pytest.approx(total - credit)
-        assert VersionSupply.CALIBERS["零氪+信用商店"](s) == pytest.approx(total - cards)
+        assert VersionSupply.CALIBERS["零氪"](s) == pytest.approx(total - cards)
+        assert VersionSupply.CALIBERS["大小月卡"](s) == pytest.approx(total)
         assert VersionSupply.CALIBERS["常驻任务"](s) == pytest.approx(s.permanent_pulls())
         assert VersionSupply.CALIBERS["限时任务"](s) == pytest.approx(s.limited_pulls())
         assert s.pass_pulls() - s.f2p_pulls() == pytest.approx(cards)
@@ -224,23 +229,24 @@ def test_included_and_picked() -> None:
     tasks = s14.categories["常驻任务"]
     assert isinstance(tasks, dict)
     f2p_items = s14.included("零氪")
-    assert not {"月卡", "大月卡", "信用商店"} & f2p_items.keys()
+    assert not {"月卡", "大月卡"} & f2p_items.keys()
+    assert "信用商店" in f2p_items
     assert {"常驻任务.主线任务·归途之始", "限时任务.宏运连连乐",
             "邮件.更新补充", "杂项.干员试用"} <= f2p_items.keys()
     assert sum(f2p_items.values()) == pytest.approx(s14.f2p_pulls())
     assert set(s14.included("常驻任务")) == {f"常驻任务.{k}" for k in tasks}
     assert set(s14.included("所有")) == set(s14.items())
-    # 预设口径 + 临时取舍:零氪 + 信用商店 − 全部主线任务
-    picked = s14.picked("零氪", include=("信用商店",), exclude=("常驻任务.主线任务",))
+    # 预设口径 + 临时取舍:零氪(含信用商店)− 全部主线任务
+    picked = s14.picked("零氪", exclude=("常驻任务.主线任务",))
     assert "信用商店" in picked
     assert not any(k.startswith("常驻任务.主线任务·") for k in picked)
-    assert sum(picked.values()) == pytest.approx(s14.f2p_pulls() + s14.count("信用商店") - 2.85)
+    assert sum(picked.values()) == pytest.approx(s14.f2p_pulls() - 2.85)
     # 只给预设、或只给一侧名单时,另一侧不能把全部条目带进来 / 清空
     assert sum(s14.picked("零氪").values()) == pytest.approx(s14.f2p_pulls())
     assert sum(s14.picked("零氪", exclude=("常驻任务.主线任务",)).values()) == pytest.approx(
         s14.f2p_pulls() - 2.85)
     assert sum(s14.picked("零氪", include=("信用商店",)).values()) == pytest.approx(
-        s14.f2p_credit_pulls())
+        s14.f2p_pulls())
     assert sum(s14.picked(exclude=("月卡",)).values()) == pytest.approx(
         s14.total_pulls() - s14.count("月卡"))
     # 没录该项的版本照常处理(按 0 计)
@@ -440,6 +446,6 @@ def test_gacha_supply_matches_table() -> None:
     assert gacha.VERSION_FREE_PULLS == F2P_TOTAL
     versions = list(F2P_TOTAL)
     assert [gacha.total_free_pulls(v) for v in versions] == [
-        263, 358, 469, 548, 658, 736, 833, 900]
+        264, 360, 472, 552, 663, 741, 839, 907]
     assert [gacha.total_pass_pulls(v) for v in versions] == [
-        291, 408, 547, 650, 788, 891, 1012, 1104]
+        292, 410, 550, 654, 793, 896, 1018, 1111]
