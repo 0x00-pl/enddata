@@ -3,7 +3,7 @@
 数据 = 官方「版本更新说明」里的活动与任务(任务组,名称与数量取自官方公告)+ 社区
 版本末统计(莫要轻言旦古)的其余类别,换算成限定寻访可用的抽数,按版本存为
 VersionSupply 对象(SUPPLY):类别 → 限定抽;类别值为 {名称: 限定抽} 时即任务组
-(常驻任务 / 限时任务),条目名记作「组.名称」。基础寻访凭证进不了限定池,不录。
+(常驻任务 / 限时任务),条目键为 (类别, 名称)。基础寻访凭证进不了限定池,不录。
 改口径不改
 数据:VersionSupply 自带各类口径的统计方法(CALIBERS:零氪 / 大小月卡 / 所有 /
 常驻任务 / 限时任务 ……),任意取舍用 count(include, exclude)。
@@ -113,12 +113,16 @@ def pass_supply(version: str, days: int) -> dict[str, float]:
     }
 
 
+SupplyKey = tuple[str, str | None]   # (类别, 子项名;普通类别为 None)
+SupplyName = str | SupplyKey         # 类别名或结构化键
+
+
 class VersionSupply:
     """一个版本的全勤限定抽数供给。
 
     days = 版本天数;关键字参数 = 各类别的限定抽,类别须登记在 CATEGORIES。值为
-    数值的是普通类别,值为 {名称: 限定抽} 的是任务组(条目名 = 「组.名称」),未给
-    的类别按 0 计。月卡 / 大月卡缺省按版本天数推算,显式传入则以传入为准。
+    数值的是普通类别,值为 {名称: 限定抽} 的是任务组;条目键为 (类别, 名称/None),
+    未给的类别按 0 计。月卡 / 大月卡缺省按版本天数推算,显式传入则以传入为准。
     """
 
     # 类别登记表(顺序 = 表格行序);新类别加一个名字即可,普通类别还是任务组由
@@ -162,50 +166,60 @@ class VersionSupply:
                 return BIG_MONTHLY_CARD
         return self.categories.get(name)
 
-    def items(self) -> dict[str, float]:
-        """全部条目 → 限定抽(任务组展开为「组.名称」;零值与未录省略)。"""
-        out: dict[str, float] = {}
+    def items(self) -> dict[SupplyKey, float]:
+        """全部条目 → 限定抽(任务组展开为 (类别, 名称),普通类别为 (类别, None);
+        零值与未录省略)。"""
+        out: dict[SupplyKey, float] = {}
         for name in self.CATEGORIES:
             value = self.value(name)
             if isinstance(value, dict):
-                out.update({f"{name}.{k}": v for k, v in value.items() if v})
+                out.update({(name, k): v for k, v in value.items() if v})
             elif value:
-                out[name] = value
+                out[(name, None)] = value
         return out
 
-    def selected(self, *names: str, exclude: Sequence[str] = ()) -> dict[str, float]:
-        """按名单挑出的条目 → 限定抽:names 为空 = 全部;名字可写类别(任务组 = 组内
-        各项)或「组.名称」;exclude 在其后扣除。名单按全表校验(见 _known_names)。"""
-        known = _known_names() | set(self.items())
-        unknown = [n for n in (*names, *exclude) if not _known_name(n, known)]
+    def selected(self, *names: SupplyName,
+                 exclude: Sequence[SupplyName] = ()) -> dict[SupplyKey, float]:
+        """按名单挑出的条目 → 限定抽:names 为空 = 全部;名字可写类别字符串(任务组 =
+        组内各项)或 (类别, 名称) 键;exclude 在其后扣除。名单按全表校验(含其他版本)。"""
+        items = self.items()
+        known_keys = set(items) | {k for s in SUPPLY.values() for k in s.items()}
+        known_categories = set(VersionSupply.CATEGORIES)
+        unknown = [
+            n for n in (*names, *exclude)
+            if (isinstance(n, str) and n not in known_categories)
+            or (not isinstance(n, str) and n not in known_keys)]
         if unknown:
-            raise ValueError(f"未登记的类别:{'、'.join(unknown)}")
+            labels = [n if isinstance(n, str) else f"{n[0]}:{n[1]}" for n in unknown]
+            raise ValueError(f"未登记的类别:{'、'.join(labels)}")
+        chosen = set(items) if not names else {
+            k for k in items
+            if any(k[0] == n if isinstance(n, str) else k == n for n in names)}
+        removed = {
+            k for k in items
+            if any(k[0] == n if isinstance(n, str) else k == n for n in exclude)}
+        return {k: v for k, v in items.items() if k in chosen and k not in removed}
 
-        def hit(leaf: str, name: str) -> bool:
-            # 整类 / 整组,或按「.」「·」接续的前缀(如 常驻任务.主线任务 → 主线各任务)
-            return leaf == name or any(leaf.startswith(name + s) for s in (".", "·"))
-
-        return {k: v for k, v in self.items().items()
-                if (not names or any(hit(k, n) for n in names))
-                and not any(hit(k, n) for n in exclude)}
-
-    def count(self, *include: str, exclude: Sequence[str] = ()) -> float:
+    def count(self, *include: SupplyName, exclude: Sequence[SupplyName] = ()) -> float:
         """统计限定抽,取舍规则同 selected()。"""
         return sum(self.selected(*include, exclude=exclude).values(), 0.0)
 
-    def zeroed(self, *leaves: str) -> VersionSupply:
-        """把若干条目置 0 的副本;名字可写整类或「组.名称」。"""
+    def zeroed(self, *leaves: SupplyName) -> VersionSupply:
+        """把若干条目置 0 的副本;名字可写类别或 (类别, 名称) 键。"""
         cats: dict[str, float | dict[str, float]] = {
             name: dict(value) if isinstance(value, dict) else value
             for name, value in self.categories.items()}
         for leaf in leaves:
-            cat, _, item = leaf.partition(".")
-            if not item:
+            if isinstance(leaf, str):
+                cats[leaf] = 0.0
+                continue
+            cat, item = leaf
+            if item is None:
                 cats[cat] = 0.0
                 continue
             group = cats.setdefault(cat, {})
             if not isinstance(group, dict):
-                raise ValueError(f"「{leaf}」不是任务组的条目")
+                raise ValueError(f"「{cat}:{item}」不是任务组的条目")
             group[item] = 0.0
         return VersionSupply(self.days, **cats)
 
@@ -238,14 +252,14 @@ class VersionSupply:
         "限时任务": limited_pulls,
     }
 
-    def included(self, caliber: str) -> dict[str, float]:
+    def included(self, caliber: str) -> dict[SupplyKey, float]:
         """某口径计入的条目:逐条试探 —— 把该条目置 0 后口径的抽数变小,即计入。"""
         method = self.CALIBERS[caliber]
         return {k: v for k, v in self.items().items()
                 if method(self.zeroed(k)) < method(self) - 1e-9}
 
-    def picked(self, caliber: str | None = None, *, include: Sequence[str] = (),
-               exclude: Sequence[str] = ()) -> dict[str, float]:
+    def picked(self, caliber: str | None = None, *, include: Sequence[SupplyName] = (),
+               exclude: Sequence[SupplyName] = ()) -> dict[SupplyKey, float]:
         """口径再加临时取舍后计入的条目:预设口径计入的条目(缺省 = 所有)→ 加
         include → 减 exclude。"""
         base = self.included(caliber) if caliber else self.items()
@@ -326,7 +340,7 @@ class VersionSupply:
 # 逐项图都未单列,按官方公告与解包数据计入,故 1.3–1.7 的合计较莫氏高 0.2–0.4 抽。
 # 录入规则:合计始终由各类相加得出,不接受「给定合计再回推余额」的写法,也不设「未分项」
 # 过渡项 —— 1.0–1.3 的分项已全部归入各类。其余类别通常录数值,探索 / 基建 / 邮件 /
-# 杂项按逐项表录成 {名称: 抽}(同任务组展开为「类别.名称」,合计由各项相加;1.0–1.2 取
+# 杂项按逐项表录成 {名称: 抽}(items() 展开为 (类别, 名称/None) 键,合计由各项相加;1.0–1.2 取
 # 一图流,1.3–1.7 取主源视频逐项表);
 # 1.0–1.2 莫氏只有统计表,其余类别按一图流逐项拆(ef.yituliu.cn):
 # 信用商店按 12.5 玉/天 × 版本天数回填、日常周常按版本天数回填(日常 200 玉/天 +
@@ -1370,19 +1384,6 @@ SUPPLY: dict[str, VersionSupply] = {
 }
 
 
-def _known_names() -> set[str]:
-    """取舍名单里的合法名字 = 全部类别 + 全表出现过的「组.名称」:名单按全表校验,
-    个别版本没录某项不算拼错(统计时按 0 计)。"""
-    return set(VersionSupply.CATEGORIES) | {k for s in SUPPLY.values() for k in s.items()}
-
-
-def _known_name(name: str, known: set[str]) -> bool:
-    """名单里的一个名字是否可用:本身是类别或条目,或是若干条目的共同前缀(按
-    「.」「·」接续,如 常驻任务.主线任务)。"""
-    return name in known or any(
-        k.startswith(name + sep) for k in known for sep in (".", "·"))
-
-
 def count_pulls(method: Callable[[VersionSupply], float] = VersionSupply.total_pulls
                 ) -> dict[str, float]:
     """逐版本汇总(未四舍五入;行序 = 版本序):对每个版本调用供给对象的统计方法,
@@ -1410,28 +1411,33 @@ def _markdown(label: str, tail: str, rows: list[tuple[str, list[str]]]) -> str:
                       *(f"| {name} | " + " | ".join(cells) + " |" for name, cells in rows)])
 
 
-def _rows(picked: dict[str, dict[str, float]], detail: bool = False
+def _rows(picked: dict[str, dict[SupplyKey, float]], detail: bool = False
           ) -> list[tuple[str, list[str]]]:
-    """picked = 逐版本 → {条目: 限定抽} → 表格行;任务组先给合计行,detail=True 时再
-    列组内各项(按录入顺序;同一条目跨版本排在一起)。同一类别可以有的版本录成组、
-    有的版本只录合计(1.0 的邮件是组,1.3–1.7 是数值):明细只列带「.」的条目。"""
+    """picked = 逐版本 → {(类别, 名称): 限定抽} → 表格行;任务组先给合计行,detail=True
+    时再列组内各项(按录入顺序;同一条目跨版本排在一起)。"""
     per_version = list(picked.values())
-    names: list[str] = []
+    keys: list[SupplyKey] = []
     for leaves in per_version:
-        names += [k for k in leaves if k not in names]
+        keys += [k for k in leaves if k not in keys]
     rows = []
     for cat in VersionSupply.CATEGORIES:
-        mine = [k for k in names if k == cat or k.startswith(cat + ".")]
+        mine = [k for k in keys if k[0] == cat]
         if not mine:
             continue
         rows.append((cat, _cells([sum(v.get(k, 0.0) for k in mine) for v in per_version])))
-        rows += [(f"└ {k.split('.', 1)[1]}", _cells([v.get(k, 0.0) for v in per_version]))
-                 for k in mine if detail and "." in k]
+        rows += [(f"└ {k[1]}", _cells([v.get(k, 0.0) for v in per_version]))
+                 for k in mine if detail and k[1] is not None]
     return rows
 
 
-def _csv(text: str) -> list[str]:
-    return [x.strip() for x in text.replace("，", ",").split(",") if x.strip()]
+def _parse_name(text: str) -> SupplyName:
+    """CLI 名字:类别或「类别:名称」。"""
+    cat, sep, item = text.partition(":")
+    return (cat, item) if sep else cat
+
+
+def _csv(text: str) -> list[SupplyName]:
+    return [_parse_name(x.strip()) for x in text.replace("，", ",").split(",") if x.strip()]
 
 
 def version_windows() -> dict[str, tuple[_date, _date]]:
