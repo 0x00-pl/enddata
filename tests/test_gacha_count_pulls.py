@@ -35,10 +35,10 @@ from analysis.gacha_count_pulls import (
 )
 
 # 不含月卡两类的合计(含信用商店,四舍五入)
-NO_CARD_TOTAL = {"1.0": 264, "1.1": 96, "1.2": 112, "1.3": 80, "1.4": 111,
-                 "1.5": 78, "1.6": 98, "1.7": 68}
+NO_CARD_TOTAL = {"1.0": 264, "1.1": 95, "1.2": 112, "1.3": 80, "1.4": 111,
+                 "1.5": 77, "1.6": 98, "1.7": 68}
 # 口径「零氪」的逐版本取值(四舍五入,含信用商店);任务与活动经解包数据集逐条核对
-F2P_TOTAL = {"1.0": 264, "1.1": 96, "1.2": 112, "1.3": 80, "1.4": 111, "1.5": 78,
+F2P_TOTAL = {"1.0": 264, "1.1": 95, "1.2": 112, "1.3": 80, "1.4": 111, "1.5": 77,
              "1.6": 98, "1.7": 68}
 
 
@@ -53,10 +53,13 @@ def test_table_categories_registered() -> None:
     # 探索 / 基建 / 邮件 / 杂项各版都按逐项表录成 {名称: 抽},不写汇总数
     assert all(isinstance(s.categories[c], dict)
                for s in SUPPLY.values() for c in ("探索", "基建", "邮件", "杂项"))
-    # 日常周常 / 信用商店:各版都按版本天数用同一公式回填
-    for s in SUPPLY.values():
-        assert s.count("日常周常") == pytest.approx(daily_weekly(s.days))
+    # 日常周常 / 信用商店:各版都按版本天数用同一公式回填(周常按周一重置数计)
+    for v, s in SUPPLY.items():
+        assert s.count("日常周常") == pytest.approx(
+            daily_weekly(s.days, supply.VERSION_START_DATES[v]))
         assert s.count("信用商店") == pytest.approx(credit_shop(s.days))
+    assert daily_weekly(36, "2026-03-12") == pytest.approx(19.4)  # 5 个周一
+    assert daily_weekly(43, "2026-09-02") == pytest.approx(23.2)  # 6 个周一
 
 
 def test_activity_names_enum() -> None:
@@ -156,6 +159,20 @@ def test_enum_rewards_match_supply_totals() -> None:
         supply.ACTIVITY_NAMES.密境行者.reward)
     assert sum(supply.TASK_NAMES.蚀像寻遗.by_version.values()) == pytest.approx(
         supply.TASK_NAMES.蚀像寻遗.reward)
+
+
+def test_pass_rewards_split() -> None:
+    """协议通行证拆为基础配给 / 源石配给 / 循环奖励,循环箱数按每版任务经验 + 日常计。"""
+    loops = {"1.0": 24, "1.1": 16, "1.2": 23, "1.3": 20,
+             "1.4": 23, "1.5": 21, "1.6": 21, "1.7": 21}
+    for v, s in SUPPLY.items():
+        assert supply.pass_loop_boxes(v, s.days) == loops[v]
+        p = s.categories["通行证"]
+        assert isinstance(p, dict) and set(p) == {"基础配给", "源石配给", "循环奖励"}
+        assert p["基础配给"] == pytest.approx(1.837)
+        assert p["源石配给"] == pytest.approx(0.45)
+        assert p["循环奖励"] == pytest.approx(loops[v] * 0.0245)
+        assert s.count("通行证") == pytest.approx(sum(p.values()))
 
 
 def test_items_sum_to_expected_totals() -> None:
@@ -286,13 +303,13 @@ def test_first_versions_itemized() -> None:
     assert s.count("杂项") == pytest.approx(48.02)     # 含权限等阶 9.0 / 档案采集 3.2 等
     assert s.count("杂项.权限等阶奖励") == pytest.approx(9.0)
     assert s.count("日常周常") == pytest.approx(26.6)
-    assert s.count("通行证") == pytest.approx(2.778)
-    for v, daily, explore, infra, mail, misc in (
-            ("1.1", 20.4, 7.0, 1.36, 6.0, 3.5),
-            ("1.2", 26.6, 13.67, 2.4, 5.0, 3.91)):
+    assert s.count("通行证") == pytest.approx(2.875)
+    for v, daily, pass_pulls, explore, infra, mail, misc in (
+            ("1.1", 19.4, 2.679, 7.0, 1.36, 6.0, 3.5),
+            ("1.2", 26.6, 2.8505, 13.67, 2.4, 5.0, 3.91)):
         sv = SUPPLY[v]
         assert sv.count("日常周常") == pytest.approx(daily)
-        assert sv.count("通行证") == pytest.approx(2.778)
+        assert sv.count("通行证") == pytest.approx(pass_pulls)
         assert sv.count("探索", "基建", "邮件", "杂项") == pytest.approx(
             explore + infra + mail + misc)
         assert all(isinstance(sv.categories[c], dict) for c in ("探索", "基建", "邮件", "杂项"))
@@ -579,6 +596,6 @@ def test_gacha_supply_matches_table() -> None:
     assert gacha.VERSION_FREE_PULLS == F2P_TOTAL
     versions = list(F2P_TOTAL)
     assert [gacha.total_free_pulls(v) for v in versions] == [
-        264, 360, 472, 552, 663, 741, 839, 907]
+        264, 359, 471, 551, 662, 739, 837, 905]
     assert [gacha.total_pass_pulls(v) for v in versions] == [
-        292, 410, 550, 654, 793, 896, 1018, 1111]
+        292, 409, 549, 653, 792, 894, 1016, 1109]

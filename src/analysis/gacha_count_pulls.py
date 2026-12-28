@@ -43,15 +43,78 @@ BIG_MONTHLY_CARD = PASS_PROTOCOL_REFUND * JADE_PER_STONE / JADE_PER_PULL
 
 CREDIT_SHOP_JADE_PER_DAY = 12.5  # 信用商店回填:主源口径「每两天买一次玉(25)」
 
+# 各版本开放日(官方维护日,UTC+8;见下方供给表说明)
+VERSION_START_DATES: dict[str, str] = {
+    "1.0": "2026-01-22", "1.1": "2026-03-12", "1.2": "2026-04-17", "1.3": "2026-06-05",
+    "1.4": "2026-07-16", "1.5": "2026-09-02", "1.6": "2026-10-15", "1.7": "2026-11-25",
+}
+
 
 def credit_shop(days: int) -> float:
     """信用商店回填(限定抽):主源口径「每两天买一次玉(25)」× 版本天数。"""
     return days * CREDIT_SHOP_JADE_PER_DAY / JADE_PER_PULL
 
 
-def daily_weekly(days: int) -> float:
-    """日常 + 周常回填(限定抽):200 玉/天 + 500 玉/周(周数 = ⌈天数 ÷ 7⌉)。"""
-    return (days * 200 + (days + 6) // 7 * 500) / JADE_PER_PULL
+def daily_weekly(days: int, start: str) -> float:
+    """日常 + 周常回填(限定抽):200 玉/天 + 500 玉/周;周常周一重置,周数 =
+    版本窗口 [start, start + days) 内跨过的周一数。"""
+    first = _date.fromisoformat(start)
+    weeks = sum(1 for i in range(days)
+                if (first + _timedelta(days=i)).weekday() == 0)
+    return (days * 200 + weeks * 500) / JADE_PER_PULL
+
+
+# 协议通行证(零氪口径;解包表目录 sources/rmxlinux__EndfieldData/TableCfg):
+#   · BattlePassLevelTable.json / BattlePassOverrideLevelTable.json:基础配给、源石配给、
+#     满级经验与循环等级奖励;BattlePassConst.json:源石配给解锁消耗 29 源石;
+#   · RewardTable.json:各等级奖励明细、日常活跃满奖励 reward_activation_5
+#     (item_cbp_exp ×2000);
+#   · BattlePassTaskTable.json:各赛季通行证任务 addexp(见 PASS_TASK_EXP 注释)。
+PASS_BOX_JADE = 12.25          # 中号兑换惊喜箱期望嵌晶玉(20×.05 + 15×.35 + 10×.60)
+PASS_FREE_BOXES = 26           # 基础配给 1–60 级:固定 26 箱
+PASS_FREE_JADE = 600 + PASS_FREE_BOXES * PASS_BOX_JADE  # 基础配给另含 600 嵌晶玉
+PASS_ORIGINIUM_NET = 32 - 29   # 源石配给:消耗 29 源石解锁,返还 32 源石(净 +3)
+PASS_MAX_LEVEL_EXP = 151400    # 1→60 级所需经验(1–59 级 levelExp 之和)
+PASS_LOOP_EXP = 6500           # 60 级后每 6500 经验解锁 1 个循环箱(61 级 isRecurring)
+PASS_DAILY_EXP = 2000          # 日常活跃度满奖励 reward_activation_5:通行证经验 ×2000/天
+# PASS_TASK_EXP 数据来源:BattlePassTaskTable.json 的 addexp 字段,按 taskId 前缀
+# bp_01_–bp_08_ 对应赛季 1.0–1.7;取该赛季全部任务(weekly / season / activity /
+# catchup / once)的 addexp 之和。1.4(bp_05)剔除 BattlePassTaskGroupTable.json 的
+# taskgroup_return(回归任务 8 条合计 28000,仅回归玩家可见,常驻全勤不计)。
+# 各赛季原始合计:bp_01=210950、bp_02=189250、bp_03=204750、bp_04=203250、
+# bp_05=233000(剔除后 205000)、bp_06=203250、bp_07=206500、bp_08=206250。
+PASS_TASK_EXP: dict[str, int] = {
+    "1.0": 210950,  # bp_01
+    "1.1": 189250,  # bp_02
+    "1.2": 204750,  # bp_03
+    "1.3": 203250,  # bp_04
+    "1.4": 233000 - 28000,  # bp_05,剔除回归任务组
+    "1.5": 203250,  # bp_06
+    "1.6": 206500,  # bp_07
+    "1.7": 206250,  # bp_08
+}
+
+
+def pass_loop_boxes(version: str, days: int) -> int:
+    """循环箱数 = floor((任务经验 + 日常 2000/天 × 版本天数 - 151400) / 6500)。"""
+    total_exp = PASS_TASK_EXP[version] + days * PASS_DAILY_EXP
+    return max(0, (total_exp - PASS_MAX_LEVEL_EXP) // PASS_LOOP_EXP)
+
+
+def pass_supply(version: str, days: int) -> dict[str, float]:
+    """协议通行证(零氪口径)限定抽拆分:基础配给 / 源石配给 / 循环奖励。
+
+    - 基础配给:1–60 级 600 嵌晶玉 + 26 个中号兑换惊喜箱 × 12.25 玉;
+    - 源石配给:29 源石解锁返还 32 源石,净 +3 源石 = 225 玉(基础凭证不计);
+    - 循环奖励:满 60 级(151400 经验)后每 6500 经验 1 个中号箱;
+      循环箱数由 pass_loop_boxes(版本, 天数) 按任务经验 + 日常经验算出;
+    - 不计源石配给 / 协议定制的 3% / 6% 经验加成(保守口径,与主源逐项表一致)。"""
+    loop_boxes = pass_loop_boxes(version, days)
+    return {
+        "基础配给": PASS_FREE_JADE / JADE_PER_PULL,
+        "源石配给": PASS_ORIGINIUM_NET * JADE_PER_STONE / JADE_PER_PULL,
+        "循环奖励": loop_boxes * PASS_BOX_JADE / JADE_PER_PULL,
+    }
 
 
 class VersionSupply:
@@ -66,7 +129,7 @@ class VersionSupply:
     # 录入值的类型决定
     CATEGORIES: ClassVar[tuple[str, ...]] = (
         "日常周常",       # 日常 200 玉/天 + 周常 500 玉/周(RewardTable)
-        "通行证",         # 通行证免费档:任务宝箱(主源按 12.25 玉/箱估)
+        "通行证",         # 零氪口径:基础配给 / 源石配给 / 循环奖励(pass_supply 拆项)
         "常驻任务",       # 任务组:解包任务表逐个任务(名称 / 分类 / 数额取 data/tasks),
                           # 条目名 =「主线任务 / 探索任务 / 支线任务 / 委托·任务名」
                           # (叙事活动列在限时任务)
@@ -271,9 +334,17 @@ class VersionSupply:
 # 一图流,1.3–1.7 取主源视频逐项表);
 # 1.0–1.2 莫氏只有统计表,其余类别按一图流逐项拆(ef.yituliu.cn):
 # 信用商店按 12.5 玉/天 × 版本天数回填、日常周常按版本天数回填(日常 200 玉/天 +
-# 周常 500 玉/周,周数 = ⌈天数 ÷ 7⌉) —— 1.0–1.7 各版皆按版本天数计算;
+# 周常 500 玉/周,周数 = 版本窗口内跨过的周一数,周一重置) —— 1.0–1.7 各版皆按版本天数计算;
 # 特许凭证取一图流(1.0 公测启程答谢礼 10 张),
-# 通行证按主源口径约 1400 玉/版(取 2.778 抽,同 1.3 / 1.5),「地区探索与建设」的地图 /
+# 通行证拆成三项(pass_supply,按 BattlePassLevelTable / TaskTable 解包表):
+#   基础配给 1–60 级 = 600 玉 + 26 个中号箱 × 12.25 玉(期望) = 1.837 抽;
+#   源石配给 = 消耗 29 源石解锁返还 32 源石,净 +3 源石 = 0.45 抽(基础凭证不计);
+#   循环奖励 = 满 60 级(151400 经验)后每 6500 经验 1 个中号箱 = 0.0245 抽/箱;
+#   每版经验 = 该版 BattlePassTaskTable 全部任务(1.4 剔除回归任务组 28000)+ 日常活跃
+#   2000/天 × 版本天数;循环箱数 1.0–1.7 = 24/16/23/20/23/21/21/21,对应通行证
+#   2.875/2.679/2.851/2.777/2.851/2.802/2.802/2.802 抽(未计源石配给 / 协议定制的
+#   3% / 6% 经验加成;主源逐项表早期按约 1400 玉/版近似,故 1.0–1.2 / 1.5 有 ±0.1 抽差)。
+# 「地区探索与建设」的地图 /
 # 醚质 / 模拟空间 / 蚀像寻遗刻度与储藏箱归「探索」,地区建设等级 / 据点防御归「基建」
 # (四号谷地部分按一图流 1.0 的 Q 项补全:六张地图含源石共 28.99、醚质阶段1-18 6.45、
 # 模拟空间 1.78;地区建设等级 4.4、据点防御 1.12),更新补偿 / 玩家调研问卷归「邮件」,
@@ -288,9 +359,10 @@ class VersionSupply:
 # 261.8 / 93.6 / 110.6 / 77.4 / 108.7 / 74.6 / 88.8 / 67.0;B 站让你爱上学习(不计
 # 森空岛签到/信用商店)1.0–1.3 = 262.62 / 93.99 / 111.29 / 75.56;次元啾啾(不计信用
 # 商店)1.3 = 77.91、1.4 = 111.88。莫氏较一图流高 0–8 抽:通行证按约 1400 玉/版计
-# (一图流 881.75)、周常多计一周、版本末追加的邮件(1.6 差 8 抽主要在此)。
-# 本表零氪合计(含信用商店,不含月卡、大月卡):1.0–1.7 = 264.0 / 96.1 / 112.4 / 80.0 /
-# 111.3 / 78.2 / 98.2 / 68.1;与莫氏 / 一图流差距来自通行证 / 周常口径,以逐项为准。
+# (一图流 881.75)、周常按实际周一重置数(1.3 / 1.4 / 1.6 较一图流 floor(天数/7) 多 1 周)、
+# 版本末追加的邮件(1.6 差 8 抽主要在此)。
+# 本表零氪合计(含信用商店,不含月卡、大月卡):1.0–1.7 = 264.1 / 95.0 / 112.5 / 80.0 /
+# 111.3 / 77.3 / 98.2 / 68.1;与莫氏 / 一图流差距来自通行证 / 周常口径,以逐项为准。
 # 与解包数据对拍(enddata analysis gacha_pulls --check,数据 = enddata collection tasks
 # 产出的 data/tasks):表里的任务(按解包任务页签核对分类、按奖励核对数额,主线按源石
 # 折算)与限时任务逐个活动(含签到 / 试炼 / 叙事活动;试炼按池名对 timeId,版本末签到
@@ -845,8 +917,8 @@ SUPPLY: dict[str, VersionSupply] = {
         days=49,
         # 1.0–1.2 莫氏只有统计表:任务之外的类别按一图流逐项明细拆(2026-12-21),
         # 一图流「其他」的森空岛签到是游戏外资源,不计
-        日常周常=daily_weekly(49),  # 49 天 × 200 + 7 周 × 500 = 26.6 抽
-        通行证=2.778,  # 主源口径约 1400 玉/版(一图流免费档 881.75 玉)
+        日常周常=daily_weekly(49, VERSION_START_DATES["1.0"]),  # 49 天 × 200 + 7 周 × 500 = 26.6 抽
+        通行证=pass_supply("1.0", 49),  # 循环 24 箱:任务 210950 + 日常 49×2000 = 308950(满级 151400 经验)
         探索={  # 一图流「地区探索与建设」逐项(武陵 + 四号谷地;地图与醚质含源石)
             "武陵城地图": 16.06,
             "景玉谷地图": 4.31,
@@ -951,8 +1023,8 @@ SUPPLY: dict[str, VersionSupply] = {
 
     "1.1": VersionSupply(  # 「新潮起,故渊离」
         days=36,
-        日常周常=daily_weekly(36),  # 36 天 × 200 + 6 周 × 500 = 20.4 抽
-        通行证=2.778,  # 同 1.0(主源口径约 1400 玉/版)
+        日常周常=daily_weekly(36, VERSION_START_DATES["1.1"]),  # 36 天 × 200 + 5 周(周一重置) × 500 = 19.4 抽
+        通行证=pass_supply("1.1", 36),  # 循环 16 箱:任务 189250 + 日常 36×2000 = 261250
         探索={
             "清波寨地图": 2.83,
             "武陵·醚质阶段9": 0.45,
@@ -1006,8 +1078,8 @@ SUPPLY: dict[str, VersionSupply] = {
 
     "1.2": VersionSupply(  # 「春晓时」
         days=49,
-        日常周常=daily_weekly(49),  # 49 天 × 200 + 7 周 × 500 = 26.6 抽
-        通行证=2.778,  # 同 1.0(主源口径约 1400 玉/版)
+        日常周常=daily_weekly(49, VERSION_START_DATES["1.2"]),  # 49 天 × 200 + 7 周 × 500 = 26.6 抽
+        通行证=pass_supply("1.2", 49),  # 循环 23 箱:任务 204750 + 日常 49×2000 = 302750
         探索={
             "首墩地图": 5.11,
             "试验园区地图": 2.89,
@@ -1071,7 +1143,7 @@ SUPPLY: dict[str, VersionSupply] = {
         # 逐项图未列源石:藏剑谷地图(2 源石)与醚质阶段14-15(6 源石)按一图流已含在
         # 探索里;统计表 62 比逐项合计(含作战演练 / 解包差额)高出的 1.57 抽无逐项
         # 来源,不再记「未分项」
-        日常周常=daily_weekly(41), 通行证=2.778,
+        日常周常=daily_weekly(41, VERSION_START_DATES["1.3"]), 通行证=pass_supply("1.3", 41),  # 循环 20 箱:任务 203250 + 日常 41×2000 = 285250
         探索={
             "地图宝箱": 3.07,
             "机器人": 0.1,
@@ -1117,7 +1189,7 @@ SUPPLY: dict[str, VersionSupply] = {
 
     "1.4": VersionSupply(  # 「向渊行」(公告 9335;BV1xR4X68EVJ 逐项图)
         days=48,
-        日常周常=daily_weekly(48), 通行证=2.85,
+        日常周常=daily_weekly(48, VERSION_START_DATES["1.4"]), 通行证=pass_supply("1.4", 48),  # 循环 23 箱:任务 205000(剔除回归 28000)+ 日常 48×2000 = 301000
         探索={
             "宝箱": 8.96,
             "淤积点": 0.45,  # 3 源石
@@ -1171,7 +1243,7 @@ SUPPLY: dict[str, VersionSupply] = {
 
     "1.5": VersionSupply(  # 「雪凇幽梦」(公告 2653;BV1Jeac6DEDn 逐项图)
         days=43,
-        日常周常=daily_weekly(43), 通行证=2.778,
+        日常周常=daily_weekly(43, VERSION_START_DATES["1.5"]), 通行证=pass_supply("1.5", 43),  # 循环 21 箱:任务 203250 + 日常 43×2000 = 289250
         探索={
             "地图资源": 5.9,
             "淤积点": 0.3,  # 2 源石
@@ -1221,7 +1293,7 @@ SUPPLY: dict[str, VersionSupply] = {
 
     "1.6": VersionSupply(  # 「丹青渡」(公告 6094;BV1mEJ16xESz 置顶逐项图,版本末)
         days=41,
-        日常周常=daily_weekly(41), 通行证=2.802,
+        日常周常=daily_weekly(41, VERSION_START_DATES["1.6"]), 通行证=pass_supply("1.6", 41),  # 循环 21 箱:任务 206500 + 日常 41×2000 = 288500
         探索={
             "地图资源": 7.99,
             "淤积点": 0.45,  # 3 源石
@@ -1268,7 +1340,7 @@ SUPPLY: dict[str, VersionSupply] = {
 
     "1.7": VersionSupply(  # 「穿越甚大蘑境与你相逢」(公告 5979;BV1j9ykzGEKs 置顶图,
         days=42,  # 版本初快照)
-        日常周常=daily_weekly(42), 通行证=2.802,
+        日常周常=daily_weekly(42, VERSION_START_DATES["1.7"]), 通行证=pass_supply("1.7", 42),  # 循环 21 箱:任务 206250 + 日常 42×2000 = 290250
         探索={
             "地图资源": 3.64,
             "淤积点": 0.45,  # 3 源石
@@ -1381,13 +1453,6 @@ def _csv(text: str) -> list[str]:
 # ------------------------------------------------- 与解包数据集(data/tasks)对拍
 TASKS_DIR = DATA_DIR / "tasks"
 STONE_ITEM = "item_originium_recharge"  # 衍质源石:任务奖励里的源石,按 1:75 折玉
-
-# 各版本开放日(官方维护日,UTC+8;见上方供给表说明):把数据集里活动的开始时间归到版本
-VERSION_START_DATES: dict[str, str] = {
-    "1.0": "2026-01-22", "1.1": "2026-03-12", "1.2": "2026-04-17", "1.3": "2026-06-05",
-    "1.4": "2026-07-16", "1.5": "2026-09-02", "1.6": "2026-10-15", "1.7": "2026-11-25",
-}
-
 
 # 账号类 / 循环类活动面板:奖励不随版本走,已由莫氏统计的日常周常 / 邮件 / 杂项等类别
 # 覆盖,不算「数据集有、表的限时任务没列」
