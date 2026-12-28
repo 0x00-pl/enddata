@@ -319,8 +319,6 @@ endfield-calc 已实测验证);`consumeRateUpperLimit`(30,超供钳制)与
   没有的条目原样保留并标 `present = false`;`firstSeen` / `lastSeen` 是首次 / 最后
   一次采到的数据源快照日期。注意 `data/` 不入库,删除 `data/` 会连同这些历史条目
   一起丢失(首次构建只能采到当前快照里还有的内容)。
-- 消费方:`analysis/gacha_count_pulls.py --check` 把全勤资源供给表与本数据集逐条
-  对拍。
 
 ### weapons/ — 武器(多数据源综合)
 目录化输出:`index.json` 为轻量列表(不含潜能/天赋/升级/突破详情,列表页用);

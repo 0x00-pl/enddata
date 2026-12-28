@@ -15,15 +15,11 @@ gacha.py 的全勤对照(VERSION_FREE_PULLS / total_pass_pulls)取自本表。
 
 from __future__ import annotations
 
-import json
-import re
 from collections.abc import Callable, Sequence
 from datetime import date as _date
 from datetime import timedelta as _timedelta
 from enum import Enum
 from typing import ClassVar
-
-from tools.tables import DATA_DIR
 
 JADE_PER_PULL = 500  # 单抽所需嵌晶玉(GachaCharPoolTypeTable.singlePullCostItem)
 JADE_PER_STONE = 75  # 1 衍质源石 = 75 嵌晶玉(MoneyExchangeTable)
@@ -363,13 +359,6 @@ class VersionSupply:
 # 版本末追加的邮件(1.6 差 8 抽主要在此)。
 # 本表零氪合计(含信用商店,不含月卡、大月卡):1.0–1.7 = 264.1 / 95.0 / 112.5 / 80.0 /
 # 111.3 / 77.3 / 98.2 / 68.1;与莫氏 / 一图流差距来自通行证 / 周常口径,以逐项为准。
-# 与解包数据对拍(enddata analysis gacha_pulls --check,数据 = enddata collection tasks
-# 产出的 data/tasks):表里的任务(按解包任务页签核对分类、按奖励核对数额,主线按源石
-# 折算)与限时任务逐个活动(含签到 / 试炼 / 叙事活动;试炼按池名对 timeId,版本末签到
-# 按 v1dN_end 归下一版)逐条对解包,并查解包里给抽却未列入表的任务 / 活动;解包数据集
-# 给不出的(刮刮乐、网页活动、战争回响按版本拆分、奖励经兑换商店发放的、公告才写明
-# 的)与快照里已被移除的旧活动(1.0 的「宏运连连乐」等)不是 0,表里的手工值照常计入
-# —— 数据源是 --depth 1 快照,产物侧累计保留。
 # 活动名单核对(2026-12-28):Skland Wiki 终末地百科活动目录(mainTypeId=1&subTypeId=9)
 # 的 133 个活动名(加 2 个目录未收网页活动)做成 ACTIVITY_NAMES 枚举;表内限时任务的
 # key 直接取 ACTIVITY_NAMES.<成员>.value(同版本同名的多池 / 多赛季项合并相加);
@@ -544,7 +533,7 @@ class ACTIVITY_NAMES(_RewardName):
 # 任务名单核对(2026-12-28):Skland Wiki 终末地百科任务目录(mainTypeId=1&subTypeId=8)
 # 的 310 个任务名(加 37 个目录未收的委托 / 隐藏 / 其他任务名)做成 TASK_NAMES 枚举;
 # 表内常驻任务 key 直接取 TASK_NAMES.<成员>.value(目录原名入表,含章节前缀 / 空格 /
-# 分隔符);改用原名后,任务 / 活动与解包数据集的 --check 名称对拍不再维护。
+# 分隔符)。
 class TASK_NAMES(_RewardName):
     """Skland Wiki 终末地百科任务目录(mainTypeId=1&subTypeId=8,2026-12-28 抓取)的
     310 个任务名(原样值,含前导空格 / 全角符号 / 分隔符);成员名取任务短名(主线去掉
@@ -904,11 +893,6 @@ class TASK_NAMES(_RewardName):
     破阵 = ("破阵", 0.15)  # 主线隐藏任务(missionType 4)
     致后来人 = ("致后来人", 0.15)  # 解包探索任务
     走近巨菇 = ("走近巨菇", 0.15)  # 目录写作「走进巨菇」,表内按解包任务名
-
-
-def _activity_compact(name: str) -> str:
-    """活动名查表用的紧凑形式:去掉空白与 · / | / ・ / ｜ 分隔符。"""
-    return re.sub(r"[\s·|・｜]", "", name)
 
 
 
@@ -1450,45 +1434,6 @@ def _csv(text: str) -> list[str]:
     return [x.strip() for x in text.replace("，", ",").split(",") if x.strip()]
 
 
-# ------------------------------------------------- 与解包数据集(data/tasks)对拍
-TASKS_DIR = DATA_DIR / "tasks"
-STONE_ITEM = "item_originium_recharge"  # 衍质源石:任务奖励里的源石,按 1:75 折玉
-
-# 账号类 / 循环类活动面板:奖励不随版本走,已由莫氏统计的日常周常 / 邮件 / 杂项等类别
-# 覆盖,不算「数据集有、表的限时任务没列」
-NOT_VERSION_TASK_PANELS = frozenset({
-    "ActivityMore", "ActivityBenefits", "ActivityGachaBeginner", "ActivityLevelRewards",
-    "ActivityMissionReward", "ActivityRewardRegistration", "ActivityReflowFormal",
-    "ActivityWEBReflow", "ActivityDevelopReturn", "ActivityWeeklyTask",
-    "ActivityStaminaDiscount", "ActivitySkipChapter1",
-})
-
-# 与解包数据不一致、但已查明原因的条目 → 原因:对拍标「已说明」,不计入不一致
-CHECK_ACCEPTED: dict[str, str] = {
-    "限时任务.焕新月卡赠礼": "公告写明最多 6000 玉(30 天);表内 32 个阶段日含活动期内领不到的天",
-}
-
-_NUMERAL = re.compile(r"·其([一二三四五六七八九十]+)$")
-_MAIN_MISSION = re.compile(r"e\d+m\d+")  # 主线任务 id(e1m1 / e11m2 / e1m9d5 …)
-
-
-def load_tasks() -> dict[str, list[dict]] | None:
-    """读解包任务 / 活动数据集 → {"missions": […], "activities": […]};未构建返回 None。"""
-    out: dict[str, list[dict]] = {}
-    for name in ("missions", "activities"):
-        folder = TASKS_DIR / name
-        if not folder.is_dir():
-            return None
-        rows = []
-        for f in sorted(folder.glob("*.json")):
-            try:
-                rows.append(json.loads(f.read_text(encoding="utf-8")))
-            except (OSError, json.JSONDecodeError):  # noqa: PERF203 - 坏条目跳过
-                continue
-        out[name] = rows
-    return out
-
-
 def version_windows() -> dict[str, tuple[_date, _date]]:
     """各版本的起止日 [开放日, 下一版开放日);最新版本的结束日 = 开放日 + 表内天数。"""
     starts = [_date.fromisoformat(d) for d in VERSION_START_DATES.values()]
@@ -1497,330 +1442,11 @@ def version_windows() -> dict[str, tuple[_date, _date]]:
             for i, v in enumerate(VERSION_START_DATES)}
 
 
-def version_of(start: str | None) -> str | None:
-    """一个开始时间(ISO,UTC+8)落在哪个版本窗口;开服前按 1.0,窗口外返回 None。"""
-    day = _date.fromisoformat((start or "")[:10])
-    if day < _date.fromisoformat(VERSION_START_DATES["1.0"]):
-        return "1.0"
-    return next((v for v, (lo, hi) in version_windows().items() if lo <= day < hi), None)
-
-
-def _source_pulls(entry: dict) -> float | None:
-    """数据集条目的限定抽:嵌晶玉 ÷ 500 + 衍质源石 × 75 ÷ 500(主线任务的奖励)+ 特许 /
-    当期 / 十连特许凭证(基础、启程凭证进不了限定池,不计);条目没有可确认的合计时
-    返回 None。"""
-    if entry.get("gems") is None:
-        return None
-    tickets = entry.get("tickets") or {}
-    special = (tickets.get("special", 0) + tickets.get("limited", 0)
-               + 10 * tickets.get("ten", 0))
-    stones = sum(r.get("count", 0) for r in entry.get("rewards") or []
-                 if r.get("id") == STONE_ITEM)
-    return (entry["gems"] + JADE_PER_STONE * stones + JADE_PER_PULL * special) / JADE_PER_PULL
-
-
-def _named(name: str) -> str:
-    """任务名的写法归一:官方说明写「刀剑无名·一」,游戏内是「刀剑无名·其一」。"""
-    return _NUMERAL.sub(r"·\1", name)
-
-
-def _mission_group(m: dict) -> str:
-    r"""任务在供给表里的分类前缀:解包任务页签 kind(主线任务 / 探索任务 / 支线任务);
-    蚀像寻遗的委托(missionType 8,页签「其他」,奖励在委托表)记「委托」;主线剧情里的
-    隐藏任务(missionType 4,id 为 e\d+m\d+ 的「准备工作」「破阵」)归「主线任务」。"""
-    if m.get("delegate"):
-        return "委托"
-    if m.get("kind") != "其他":
-        return m["kind"]
-    if m.get("missionType") == 4 and _MAIN_MISSION.match(m.get("id") or ""):
-        return "主线任务"
-    return m["kind"]
-
-
-def _overlaps(entry: dict, lo: _date, hi: _date) -> bool:
-    """活动的开放期是否与版本窗口 [lo, hi) 有交集(长期活动 end 为空)。"""
-    time = entry.get("time") or {}
-    if not time.get("start"):
-        return False
-    start = _date.fromisoformat(time["start"][:10])
-    return start < hi and (time.get("end") is None
-                           or _date.fromisoformat(time["end"][:10]) >= lo)
-
-
-_PREHEAT_SIGNIN = re.compile(r"^activity_checkin_v1d(\d+)_end$")
-
-
-def _activity_version(entry: dict) -> str | None:
-    """活动归哪个版本:按开放时间落版本窗口;版本末预热签到(v1dN_end,开放于上一版
-    最后一周)归下一版(与供给表「预热签到」口径一致)。"""
-    m = _PREHEAT_SIGNIN.match(entry.get("id") or "")
-    if m:
-        nxt = f"1.{int(m.group(1)) + 1}"
-        return nxt if nxt in VERSION_START_DATES else None
-    return version_of((entry.get("time") or {}).get("start"))
-
-
-def _trial_pool(entry: dict) -> str | None:
-    """作战演练活动对应的卡池名:timeId = time_<池 id>(如 time_special_1_4_1),
-    池 id / 名取自 gacha.POOLS。"""
-    m = re.match(r"time_(special|joint)_(.+)$", entry.get("timeId") or "")
-    if not m:
-        return None
-    from analysis import gacha  # 延迟导入:gacha 反向依赖本模块
-    pool_id = f"{m.group(1)}_{m.group(2)}"
-    return next((p.name for pools in gacha.POOLS.values() for p in pools
-                 if p.pool_id == pool_id), None)
-
-
-def check_rows(data: dict[str, list[dict]]) -> list[dict]:
-    """供给表的任务组 / 限时任务逐条对照解包数据集。
-
-    每行 {version, leaf, table, source, status, note};source = 解包数据集给的限定抽
-    (None = 给不出)。status:一致 / 不一致 / 无数据(数据集有该条目但没有可确认的奖励:
-    网页活动、服务器下发、只有一部分)/ 源未含(快照里没有,多为已被移除的旧活动或
-    表里的名称数据集对不上)/ 已说明(不一致,但 CHECK_ACCEPTED 登记了原因)。数据集给
-    不出的条目不是 0,表里的手工值照常计入。任务条目还核对分类前缀(见 _mission_group);
-    同名任务在几个版本各记一笔、解包里又分不清版本的(蚀像寻遗的版本委托),并成一行按
-    各版之和核对;「密境行者·<空间组>」按空间组副本的首通奖励之和核对。
-    """
-    missions: dict[str, list[dict]] = {}
-    for m in data["missions"]:
-        if m.get("name"):
-            missions.setdefault(_named(m["name"]), []).append(m)
-    activities: dict[str, list[dict]] = {}
-    compact_activities: dict[str, list[dict]] = {}
-    for a in sorted(data["activities"], key=lambda a: (a.get("time") or {}).get("start") or ""):
-        activities.setdefault(a.get("name") or "", []).append(a)
-        compact_activities.setdefault(_activity_compact(a.get("name") or ""), []).append(a)
-    # 任务名 → 记了它的各版本 [(版本, 限定抽)]
-    listed: dict[str, list[tuple[str, float]]] = {}
-    for version, supply in SUPPLY.items():
-        tasks = supply.categories.get("常驻任务")
-        if isinstance(tasks, dict):
-            for leaf, pulls in tasks.items():
-                listed.setdefault(_named(leaf.partition("·")[2]), []).append((version, pulls))
-
-    def row(version: str, leaf: str, table: float, source: float | None,
-            status: str, note: str = "") -> dict:
-        return {"version": version, "leaf": leaf, "table": table, "source": source,
-                "status": status, "note": note}
-
-    def compare(version: str, leaf: str, table: float, source: float | None) -> dict:
-        if source is None:
-            return row(version, leaf, table, None, "无数据", "解包数据集没有可确认的奖励")
-        if abs(source - table) < 0.005:  # 半换算误差内(2.5 玉)
-            return row(version, leaf, table, source, "一致")
-        reason = CHECK_ACCEPTED.get(leaf)
-        return row(version, leaf, table, source, "已说明" if reason else "不一致",
-                   reason or "以解包数据为准复核手工值")
-
-    def named(name: str) -> list[dict]:
-        """按表里的活动名取数据集条目:官方名称不带「签到」两字时补上再找(陵水渡秋);
-        「作战演练·<池名>」按池名对 timeId 对应的试炼活动。"""
-        if name.startswith("作战演练·") and name not in activities:
-            pool = name.partition("·")[2]
-            return [a for a in data["activities"]
-                    if a.get("panel") == "ActivityCharacterTrial"
-                    and _trial_pool(a) == pool]
-        return (activities.get(name) or activities.get(name + "签到")
-                or compact_activities.get(_activity_compact(name))
-                or compact_activities.get(_activity_compact(name + "签到")) or [])
-
-    rows = []
-    for version, supply in SUPPLY.items():
-        tasks = supply.categories.get("常驻任务")
-        if isinstance(tasks, dict):
-            for leaf, pulls in tasks.items():
-                kind, _, name = leaf.partition("·")
-                hits, vers = missions.get(_named(name)), listed[_named(name)]
-                if hits and len(hits) > 1 and len(vers) > 1:
-                    # 解包里的同名任务分不清属于哪一版:记在首个版本,按各版之和对合计
-                    if vers[0][0] != version:
-                        continue
-                    table = sum(p for _, p in vers)
-                    source = sum(_source_pulls(m) or 0.0 for m in hits)
-                    groups = {_mission_group(m) for m in hits}
-                    ok = abs(source - table) < 0.005 and kind in groups
-                    note = f"解包里 {len(hits)} 个同名任务分不清版本,按各版之和核对"
-                    if kind not in groups:
-                        note += f";分类不符:解包归「{'、'.join(sorted(groups))}」"
-                    rows.append(row("+".join(v for v, _ in vers), f"常驻任务.{leaf}", table,
-                                    source, "一致" if ok else "不一致", note))
-                    continue
-                if hits:  # 任务(含主线:按奖励里的源石折算)
-                    res = compare(version, f"常驻任务.{leaf}", pulls,
-                                  sum(_source_pulls(m) or 0.0 for m in hits))
-                    groups = {_mission_group(m) for m in hits}
-                    if kind not in groups:
-                        res["status"] = "不一致"
-                        res["note"] = f"分类不符:解包归「{'、'.join(sorted(groups))}」"
-                    rows.append(res)
-                    continue
-                # 叙事活动 = 干员叙事任务链的活动页:按活动名对
-                acts = [a for a in named(name) if _source_pulls(a) is not None]
-                if acts:
-                    rows.append(compare(version, f"常驻任务.{leaf}", pulls,
-                                        _source_pulls(acts[0])))
-                else:
-                    rows.append(row(version, f"常驻任务.{leaf}", pulls, None, "源未含",
-                                    "解包数据集里没有同名任务 / 活动"))
-        limited = supply.categories.get("限时任务")
-        if not isinstance(limited, dict):
-            continue
-        for name, pulls in limited.items():
-            leaf = f"限时任务.{name}"
-            acts = named(name)
-            if not acts and "·" in name:
-                # 「密境行者·六方巧境」这类:表名 = 活动·空间组,数据集挂在活动条目下;
-                # 空间组按组长名聚合(一个系列组一条),合计 = 各副本首通奖励之和
-                prefix, _, group = name.partition("·")
-                parent = next((a for a in activities.get(prefix, []) if any(
-                    g.get("name") == group for g in a.get("spaceGroups") or [])), None)
-                if parent:
-                    source = sum(_source_pulls(d.get("firstPass") or {}) or 0.0
-                                 for g in parent.get("spaceGroups") or []
-                                 if g.get("name") == group
-                                 for d in g.get("dungeons") or [])
-                    rows.append(compare(version, leaf, pulls, source))
-                    continue
-            mine = [a for a in acts if _activity_version(a) == version]
-            known = [p for a in mine if (p := _source_pulls(a)) is not None]
-            if known:
-                rows.append(compare(version, leaf, pulls, sum(known)))
-            elif mine:
-                rows.append(row(version, leaf, pulls, None, "无数据",
-                                mine[0].get("rewardNote") or "解包数据集没有可确认的奖励"))
-            elif acts:
-                # 同名活动不在本版本开始:开放期跨到本版本的(战争回响)是无数据,
-                # 其余是快照未含
-                span = [a for a in acts
-                        if _overlaps(a, *version_windows()[version])]
-                if span:
-                    note = span[0].get("rewardNote") or "解包数据集没有可确认的奖励"
-                    rows.append(row(version, leaf, pulls, None, "无数据", note))
-                else:
-                    others = sorted({_activity_version(a) or "?" for a in acts})
-                    rows.append(row(version, leaf, pulls, None, "源未含",
-                                    f"数据集里同名活动只有 {'、'.join(others)} 的,快照未含本期"))
-            else:
-                rows.append(row(version, leaf, pulls, None, "源未含",
-                                "解包数据集里没有同名活动(快照已移除或名称不一致)"))
-    return rows
-
-
-def uncovered_activities(data: dict[str, list[dict]]) -> list[dict]:
-    """数据集里有可确认的奖励、开始于表内版本窗口,却没有任何版本的条目引用的活动
-    (同名活动取首期,复刻 / 常驻化不重复列)。多半已计入别的类别(如版本末签到、
-    试炼 / 叙事活动已逐条列入限时任务),列出来供核对,不自动入表。"""
-    listed: set[str] = set()
-    for supply in SUPPLY.values():
-        for group in ("常驻任务", "限时任务"):
-            names = supply.categories.get(group)
-            if isinstance(names, dict):
-                listed.update(names)
-                listed.update(name.partition("·")[0] for name in names)
-    compact_listed = {_activity_compact(n) for n in listed}
-    first: dict[str, dict] = {}
-    for a in sorted(data["activities"], key=lambda a: (a.get("time") or {}).get("start") or ""):
-        first.setdefault(a.get("name") or "", a)
-    out = []
-    for name, a in first.items():
-        pulls = _source_pulls(a)
-        version = _activity_version(a)
-        if (name in listed or name.removesuffix("签到") in listed
-                or _activity_compact(name) in compact_listed
-                or _activity_compact(name.removesuffix("签到")) in compact_listed or not pulls
-                or a.get("panel") in NOT_VERSION_TASK_PANELS or version is None):
-            continue
-        out.append({"version": version, "name": name, "pulls": pulls,
-                    "start": ((a.get("time") or {}).get("start") or "")[:10],
-                    "status": a.get("rewardStatus"),
-                    "note": "签到活动(未列入限时任务)"
-                    if a.get("panel") == "ActivityCharSignCommon" else ""})
-    return out
-
-
-def uncovered_missions(data: dict[str, list[dict]]) -> list[dict]:
-    """解包任务里给抽(嵌晶玉 / 源石 / 凭证)却没有任何版本的任务 / 活动条目引用的任务:
-    按名称对表内条目(常驻任务按任务名;叙事活动按限时任务里的活动名,链内任务按活动
-    的 missionIds 覆盖)。无名任务(隐藏任务)列 id 供核对;列出来供核对,不自动入表。"""
-    listed: set[str] = set()
-    for supply in SUPPLY.values():
-        tasks = supply.categories.get("常驻任务")
-        if isinstance(tasks, dict):
-            listed.update(_named(k.partition("·")[2]) for k in tasks)
-        limited = supply.categories.get("限时任务")
-        if isinstance(limited, dict):
-            listed.update(limited)
-            listed.update(k.partition("·")[0] for k in limited)
-    listed_compact = {_activity_compact(x) for x in listed}
-    chain_ids: set[str] = set()
-    for a in data.get("activities") or []:
-        if (a.get("panel") == "ActivityCharacterGuideLine"
-                and _activity_compact(a.get("name") or "") in listed_compact):
-            chain_ids.update(a.get("missionIds") or [])
-    out = []
-    for m in data["missions"]:
-        pulls = _source_pulls(m)
-        if not pulls:
-            continue
-        name = m.get("name")
-        if (name and _named(name) in listed) or m.get("id") in chain_ids:
-            continue
-        out.append({"id": m.get("id"), "name": name, "kind": _mission_group(m),
-                    "pulls": pulls,
-                    "note": "" if name else "解包里的隐藏任务,无名称,未列入表"})
-    return out
-
-
-def check_report(data: dict[str, list[dict]]) -> tuple[str, int]:
-    """对拍报告(Markdown 表 + 小结 + 未列入表的任务 / 活动)与「不一致」条数。"""
-    rows = check_rows(data)
-    lines = ["| 版本 | 条目 | 表(抽) | 解包(抽) | 状态 | 说明 |",
-             "|---|---|---|---|---|---|"]
-    lines += [f"| {r['version']} | {r['leaf']} | {_fmt(r['table'])} | "
-              f"{_fmt(r['source']) if r['source'] is not None else '—'} | {r['status']} | {r['note']} |"
-              for r in rows]
-    counts = {s: sum(1 for r in rows if r["status"] == s)
-              for s in ("一致", "不一致", "已说明", "无数据", "源未含")}
-    lines.append("\n小结:" + "、".join(f"{s} {n}" for s, n in counts.items())
-                 + "。「无数据」「源未含」不是 0,表里沿用手工值。")
-    extra = uncovered_activities(data)
-    lines.append(f"\n数据集有奖励、表的限时任务没列的活动({len(extra)} 个,"
-                 "多已计入别的类别,供核对):")
-    lines += [f"  {e['version']} {e['start']} {e['name']} {_fmt(e['pulls'])} 抽"
-              + (f" —— {e['note']}" if e["note"] else "")
-              for e in extra]
-    extra_m = uncovered_missions(data)
-    lines.append(f"\n解包任务里给抽、表的常驻任务没列的任务({len(extra_m)} 个,供核对):")
-    lines += [f"  {m['id']} {m['name'] or '—'} {m['kind']} {_fmt(m['pulls'])} 抽"
-              + (f" —— {m['note']}" if m["note"] else "")
-              for m in extra_m]
-    return "\n".join(lines), counts["不一致"]
-
-
-def run_check() -> None:
-    """控制台打印对拍报告;有不一致的条目时以非零状态退出。"""
-    data = load_tasks()
-    if data is None:
-        raise SystemExit("未找到 data/tasks(任务与活动数据集),先运行 enddata collection tasks")
-    text, bad = check_report(data)
-    print("供给表 × 解包数据集对拍 · 单位 = 限定抽(解包 = 嵌晶玉 + 特许 / 当期凭证,"
-          "取自 data/tasks;一致 = 各数据源实锤)")
-    print(text)
-    if bad:
-        raise SystemExit(f"{bad} 条不一致")
-
-
 def main(caliber: str | None = None, include: str = "", exclude: str = "",
-         detail: bool = False, check: bool = False) -> None:
+         detail: bool = False) -> None:
     """控制台打印供给表(类别 × 版本,单位 = 限定抽)与各预设口径的逐版本 / 累计抽数。
     给了 caliber / include / exclude 时,类别表只列口径内的条目,并加「当前取舍」行;
-    detail=True 时列出任务组内的各项(任务 / 活动名称);check=True 改为打印与解包
-    数据集的对拍报告(run_check)。"""
-    if check:
-        run_check()
-        return
+    detail=True 时列出任务组内的各项(任务 / 活动名称)。"""
     inc, exc = _csv(include), _csv(exclude)
     try:
         if caliber is not None and caliber not in VersionSupply.CALIBERS:

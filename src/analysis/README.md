@@ -67,7 +67,7 @@
   干员均已拥有)。
 
 - **gacha_count_pulls.py — 全勤资源供给表**(`enddata analysis gacha_pulls
-  [--caliber 口径] [--include 类别,…] [--exclude 类别,…] [--detail] [--check]`):
+  [--caliber 口径] [--include 类别,…] [--exclude 类别,…] [--detail]`):
   逐版本 × 逐类别的**限定抽数**大表 `SUPPLY`(版本 → `VersionSupply`;数值 = 限定
   寻访可用抽数:玉 ÷ 500、源石 × 75 ÷ 500、凭证 1 张 = 1 抽;基础凭证进不了限定池,
   不录)。类别登记在类属性 `VersionSupply.CATEGORIES`(日常周常 / 通行证 / 常驻任务
@@ -111,20 +111,6 @@
   版本在 `SUPPLY` 加一个 `VersionSupply`,新类别在 `CATEGORIES` 加一个名字,新
   活动在任务组里加一项
   (录入与取舍名单都校验,未登记的名字直接报错)。`gacha.py` 的全勤对照取自本表。
-  **与解包数据对拍**(`--check`):读采集产物 `data/tasks`(`enddata collection
-  tasks`),把任务组与限时任务逐条对到解包里的任务 / 活动(`check_rows`):一致 /
-  不一致 / 已说明(`CHECK_ACCEPTED` 登记了原因)/ 无数据(数据集有该条目但没有可
-  确认的奖励:刮刮乐、网页活动、战争回响按版本拆分、奖励经兑换商店发放、公告才写明
-  的)/ 源未含(快照里没有,多为已被移除的旧活动)。任务还核对分类前缀(见
-  `_mission_group`);限时任务里试炼按池名对 timeId(见 `_trial_pool`),版本末预热
-  签到按 v1dN_end 归下一版(见 `_activity_version`),「密境行者·<空间组>」按空间组
-  副本首通奖励之和;主线任务按奖励里的源石折算;同名任务在几个版本各记一笔而解包里
-  分不清版本的(蚀像寻遗的版本委托),并成一行按各版之和核对。已实锤的奖励各数据源
-  一致,解包是其中最干净的一路;给不出的条目**不是 0**,表里的手工值照常计入。
-  `uncovered_activities` / `uncovered_missions` 另列数据集有奖励而表没列的活动 /
-  任务(多已计入别的类别),只提示不自动入表;有不一致时 `--check` 以非零状态退出。
-  注意:`data/` 不入库,`data/tasks` 里累计保留的旧活动(快照已移除)会随 `data/`
-  一起丢;丢了之后这些条目在对拍里显示为「源未含」,表里的手工值不受影响。
   **Skland Wiki 活动目录核对**:`ACTIVITY_NAMES` 枚举原样收录
   https://wiki.skland.com/endfield/catalog?mainTypeId=1&subTypeId=9 的活动目录
   (133 个活动名,2026-12-28 抓取)及 2 个目录未收的网页活动(暖笺贺春 / 分拣吧！管礼员);
@@ -142,8 +128,7 @@
   常驻任务 key 直接取 `TASK_NAMES.<成员>.value`(目录原名含章节前缀 / 空格 / 分隔符
   原样入表),值直接引用成员 `.reward`(多版本分项如蚀像寻遗引用 `.by_version[版本]`);
   成员带 `reward` = 限定抽奖励(已入表取 SUPPLY 表内值,同名多版本按成员合计,未入表
-  取同名活动 / 解包值,无抽数为 0;走近巨菇 0.15 同解包任务)。改用目录原名作 key 后,
-  `--check` 的任务 / 活动名对拍不再与表内 key 对齐,停止维护。
+  取同名活动 / 解包值,无抽数为 0;走近巨菇 0.15 同解包任务)。
   单元测试见 `tests/test_gacha_count_pulls.py`。
 
 - **recipe_calc.py + solvers/ — 配方用料求解**(`enddata analysis recipe [ITEM] [QTY] [--have 物品,…] [--recipe 物品=配方ID …] [--solver z3] [--no-byproducts] [--json]`):

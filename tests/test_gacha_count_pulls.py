@@ -1,6 +1,5 @@
 """gacha_count_pulls 测试:VersionSupply 的录入校验与取舍规则 / 各口径方法之间的关系 /
-逐项之和回到来源合计 / 与解包数据集的对拍 / gacha 全勤对照与本表一致。纯数据与算术,
-对拍用内存里构造的数据集;已构建 data/tasks 时另外顺带对拍一次真实数据集(未构建则跳过)。
+逐项之和回到来源合计 / gacha 全勤对照与本表一致。
 
 运行:poetry run pytest tests/test_gacha_count_pulls.py -q
 """
@@ -20,17 +19,9 @@ from analysis.gacha_count_pulls import (
     MONTHLY_CARD_PER_DAY,
     SUPPLY,
     VersionSupply,
-    _activity_version,
-    _mission_group,
     _rows,
-    _trial_pool,
-    check_report,
-    check_rows,
     credit_shop,
     daily_weekly,
-    uncovered_activities,
-    uncovered_missions,
-    version_of,
     version_windows,
 )
 
@@ -427,169 +418,9 @@ def test_rejects_unknown_names() -> None:
         s.included("零氪 ")
 
 
-def _act(name: str, start: str, gems: int | None, **extra) -> dict:
-    row = {"id": extra.pop("id", name), "set": "activities", "name": name, "gems": gems,
-           "tickets": {}, "time": {"start": start, "end": None}, "panel": "ActivityX",
-           "rewardStatus": "overview" if gems is not None else "none", "rewardNote": "无数据"}
-    row.update(extra)
-    return row
-
-
-def _mis(mid: str, name: str, gems: int, kind: str = "支线任务", stones: int = 0,
-         mission_type: int = 10, **extra) -> dict:
-    row = {"id": mid, "name": name, "gems": gems, "tickets": {}, "kind": kind,
-           "missionType": mission_type,
-           "rewards": [{"id": "item_originium_recharge", "count": stones}] if stones else []}
-    row.update(extra)
-    return row
-
-
-def test_mission_group() -> None:
-    """分类前缀:解包任务页签 kind;蚀像寻遗委托记「委托」;主线隐藏剧情任务归主线。"""
-    assert _mission_group({"id": "e11m2", "kind": "主线任务", "missionType": 0}) == "主线任务"
-    assert _mission_group({"id": "f1m32", "kind": "探索任务", "missionType": 2}) == "探索任务"
-    assert _mission_group({"id": "db01m2d1", "kind": "其他", "missionType": 8,
-                           "delegate": {"type": "重要委托"}}) == "委托"
-    assert _mission_group({"id": "e9m3", "kind": "其他", "missionType": 4}) == "主线任务"
-    assert _mission_group({"id": "hidden7", "kind": "其他", "missionType": 4}) == "其他"
-
-
-@pytest.mark.skip(reason="SUPPLY 改用枚举原名作 key,--check 对拍不再维护")
-def test_check_against_unpacked_dataset() -> None:
-    """供给表 × 解包数据集:已实锤的逐条核对,给不出的 / 没有的不是 0,也不自动入表。"""
-    data = {
-        "missions": [_mis("gm02m17", "刀剑无名·其一", 50, "探索任务"),
-                     _mis("f1m10", "稼穑不易", 40, "探索任务"),
-                     _mis("e11m2", "归途之始", 0, "主线任务", stones=2), _mis("gm02m18", "刀剑无名·其二", 50),
-                     _mis("c6m1", "离群之狼", 600), _mis("e2m8", "世代摇篮", 0, "主线任务", stones=2),
-                     _mis("gm01m1", "职责所在", 75, "探索任务"),
-                     # 蚀像寻遗:引导任务 + 三个版本的同名委托,解包里分不清属于哪一版
-                     _mis("db01m1", "蚀像寻遗", 100, "探索任务"), _mis("db01m1d5", "蚀像寻遗", 300, "探索任务"),
-                     _mis("db01m1d6", "蚀像寻遗", 300, "探索任务"), _mis("db01m1d7", "蚀像寻遗", 300, "探索任务")],
-        "activities": [
-            _act("北观禁土", "2026-07-16T07:00+08:00", 1200),
-            _act("宏运连连乐", "2026-07-16T07:00+08:00", None, panel="ActivityScratchOffLottery"),
-            _act("长耳兽之旅", "2026-04-01T12:00+08:00", None, panel="ActivityWEBFool"),
-            _act("战争回响", "2026-07-16T07:00+08:00", None, panel="ActivitySeasonTower"),
-            _act("作战演练", "2026-07-16T07:00+08:00", 100, id="trial_1",
-                 panel="ActivityCharacterTrial", timeId="time_special_1_4_1"),
-            _act("作战演练", "2026-08-09T12:00+08:00", 100, id="trial_2",
-                 panel="ActivityCharacterTrial", timeId="time_special_1_4_2"),
-            _act("清波将起签到", "2026-03-05T12:00+08:00", 500, id="activity_checkin_v1d0_end",
-                 panel="ActivityCharSignCommon", tickets={"standard": 2}),
-            _act("陵水渡秋签到", "2026-10-01T12:00+08:00", 1500, panel="ActivityCharSignCommon"),
-            _act("焕新月卡赠礼", "2026-04-17T07:00+08:00", 6400),
-            _act("丰碑留名·旧创", "2026-02-12T12:00+08:00", 2400, panel="ActivityHighDifficulty"),
-            _act("没列的活动", "2026-07-20T12:00+08:00", 1600),
-            _act("密境行者", "2026-02-24T12:00+08:00", None, panel="ActivityChallengeDungeon",
-                 spaceGroups=[{"name": "六方巧境", "dungeons": [
-                     {"id": f"d{i}", "firstPass": {"gems": 200, "tickets": {}, "rewards": []}}
-                     for i in range(6)]}], rewardNote="仅副本首通"),
-            # 1.0 的叙事活动:活动页的总览只剩占位,数额取关联任务链的奖励之和
-            _act("离群之狼", "2025-12-09T04:00+08:00", 600, panel="ActivityCharacterGuideLine",
-                 missionIds=["c6m1"]),
-            _act("燃尽记忆之灰", "2025-12-09T04:00+08:00", 600, panel="ActivityCharacterGuideLine"),
-        ],
-    }
-    rows = {(r["version"], r["leaf"]): r for r in check_rows(data)}
-    assert rows["1.4", "限时任务.北观禁土"]["status"] == "一致"
-    # 作战演练按池名对 timeId:两期各 100 玉(临渊望北 / 晨星于此闪耀)
-    assert rows["1.4", "限时任务.作战演练·临渊望北"]["source"] == pytest.approx(0.2)
-    assert rows["1.4", "限时任务.作战演练·晨星于此闪耀"]["status"] == "一致"
-    # 版本末预热签到归下一版(解包 500 玉 = 1 抽)
-    assert rows["1.1", "限时任务.清波将起签到"]["status"] == "一致"
-    assert rows["1.4", "常驻任务.探索任务·刀剑无名·其一"]["status"] == "一致"
-    assert rows["1.5", "限时任务.陵水渡秋签到"]["status"] == "一致"
-    # 解包数据集有该条目、但给不出可确认的奖励:网页活动、服务器下发
-    assert rows["1.4", "限时任务.宏运连连乐"]["status"] == "无数据"
-    assert rows["1.1", "限时任务.长耳兽之旅"]["status"] == "无数据"
-    # 「密境行者·<空间组>」按空间组副本首通奖励之和核对(6 × 200 玉 = 2.4 抽)
-    assert rows["1.4", "限时任务.密境行者·六方巧境"]["status"] == "一致"
-    assert rows["1.4", "限时任务.密境行者·六方巧境"]["source"] == pytest.approx(2.4)
-    for v in ("1.4", "1.5", "1.6", "1.7"):                                 # 跨版本,拆不开
-        assert rows[v, "限时任务.战争回响"]["status"] == "无数据"
-    # 主线按奖励里的源石折算(1 源石 = 0.15 抽);一图流记 30 玉的「职责所在」按解包 75 录入
-    assert rows["1.4", "常驻任务.主线任务·归途之始"]["status"] == "一致"
-    assert rows["1.0", "常驻任务.主线任务·世代摇篮"]["status"] == "一致"
-    assert rows["1.0", "常驻任务.探索任务·职责所在"]["status"] == "一致"
-    # 「丰碑留名·旧创」按官方名称记一笔(一图流按系列分列两条),对得上解包的 16 个阶段
-    assert rows["1.0", "限时任务.丰碑留名·旧创"]["status"] == "一致"
-    # 同名任务跨版本各记一笔、解包里分不清版本的:并成一行,按各版之和对解包合计
-    shared = rows["1.0+1.1+1.2", "常驻任务.探索任务·蚀像寻遗"]
-    assert (shared["table"], shared["source"], shared["status"]) == (2.0, 2.0, "一致")
-    assert "各版之和" in shared["note"]
-    assert len([k for k in rows if k[1] == "常驻任务.探索任务·蚀像寻遗"]) == 1
-    # 快照里没有的旧活动:手工值照常计入
-    assert rows["1.0", "限时任务.宏运连连乐"]["status"] == "源未含"
-    # 1.0 的叙事活动在限时任务里按活动页对(离群之狼有同名任务,按任务对也一致)
-    assert rows["1.0", "限时任务.离群之狼"]["status"] == "一致"
-    assert rows["1.0", "限时任务.燃尽记忆之灰"]["status"] == "一致"
-    assert rows["1.0", "限时任务.信使的信"]["status"] == "源未含"   # 合成数据里没给
-    # 不一致但登记了原因的不算失败
-    assert rows["1.2", "限时任务.焕新月卡赠礼"]["status"] == "已说明"
-    text, bad = check_report(data)
-    assert bad == 0 and "已说明 1" in text and "不一致 0" in text
-    assert "合并项" not in text
-    # 数据集给的数与表不同、或分类前缀与解包不一致,才算不一致
-    wrong = {**data, "missions": [_mis("gm01m1", "职责所在", 30, "探索任务")]}
-    _, bad = check_report(wrong)
-    assert bad == 1
-    wrong_kind = {**data, "missions": [dict(m, kind="支线任务") if m["id"] == "gm01m1" else m
-                                       for m in data["missions"]]}
-    text_k, bad_k = check_report(wrong_kind)
-    assert bad_k == 1 and "分类不符" in text_k
-    # 数据集有奖励、表没列的活动 / 任务只提示:已列的(含补「签到」的同名)与窗口外的不列
-    assert {e["name"] for e in uncovered_activities(data)} == {"没列的活动"}
-    assert uncovered_missions(data) == []
-    extra = {**data, "missions": [*data["missions"], _mis("x1", "没列的任务", 100, "探索任务")]}
-    assert [m["id"] for m in uncovered_missions(extra)] == ["x1"]
-    # 叙事活动链内的任务按活动名覆盖(1.1 的「红骑士」列在常驻任务里,链末任务不按任务名出现)
-    chain = {**data, "missions": [*data["missions"],
-                                  _mis("c99m9", "链末任务", 600, "支线任务", mission_type=1)],
-             "activities": [*data["activities"], _act(
-                 "红骑士", "2026-03-29T12:00+08:00", 600,
-                 panel="ActivityCharacterGuideLine", missionIds=["c99m9"])]}
-    assert uncovered_missions(chain) == []
-
-
-def test_activity_version_and_trial_pool() -> None:
-    """活动归属版本:版本末预热签到(v1dN_end)归下一版;试炼按 timeId 对池名。"""
-    assert _activity_version({"id": "activity_checkin_v1d0_end",
-                              "time": {"start": "2026-03-05T12:00+08:00"}}) == "1.1"
-    assert _activity_version({"id": "activity_checkin_v1d6_end",
-                              "time": {"start": "2026-11-19T12:00+08:00"}}) == "1.7"
-    assert _activity_version({"id": "x", "time": {"start": "2026-07-16T07:00+08:00"}}) == "1.4"
-    assert _trial_pool({"timeId": "time_special_1_4_1"}) == "临渊望北"
-    assert _trial_pool({"timeId": "time_special_1_2_1"}) == "春雷动,万物生"
-    assert _trial_pool({"timeId": "time_joint_1_2_2"}) == "辉光庆典"
-    assert _trial_pool({"timeId": "time_unknown"}) is None
-    assert _trial_pool({"timeId": None}) is None
-
-
-def test_version_windows_and_attribution() -> None:
-    assert version_of("2026-07-16T07:00+08:00") == "1.4"
-    assert version_of("2026-07-15T18:00+08:00") == "1.3"    # 维护前一刻还算上一版
-    assert version_of("2025-12-09T04:00+08:00") == "1.0"    # 开服前的时间按 1.0
-    assert version_of("2027-02-01T12:00+08:00") is None
+def test_version_windows() -> None:
     windows = version_windows()
     assert windows["1.7"][1].isoformat() == "2027-01-06"    # 最新版本 = 开放日 + 表内天数
-
-
-def test_load_tasks_requires_dataset(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(supply, "TASKS_DIR", tmp_path / "tasks")
-    assert supply.load_tasks() is None
-
-
-@pytest.mark.skip(reason="SUPPLY 改用枚举原名作 key,--check 对拍不再维护")
-def test_real_dataset_matches_table() -> None:
-    """已构建 data/tasks 时,顺带对拍真实数据集:无「不一致」、无漏列任务。"""
-    data = supply.load_tasks()
-    if data is None:
-        pytest.skip("data/tasks 未构建(enddata collection tasks)")
-    text, bad = check_report(data)
-    assert bad == 0, text
-    # 有名称的任务应全部已列入;剩下的是解包里无名隐藏任务(0.15 抽,未列入表)
-    assert [m["id"] for m in uncovered_missions(data) if m["name"]] == []
 
 
 def test_gacha_supply_matches_table() -> None:
