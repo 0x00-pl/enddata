@@ -122,6 +122,25 @@
   任务(多已计入别的类别),只提示不自动入表;有不一致时 `--check` 以非零状态退出。
   注意:`data/` 不入库,`data/tasks` 里累计保留的旧活动(快照已移除)会随 `data/`
   一起丢;丢了之后这些条目在对拍里显示为「源未含」,表里的手工值不受影响。
+  **Skland Wiki 活动目录核对**:`ACTIVITY_NAMES` 枚举原样收录
+  https://wiki.skland.com/endfield/catalog?mainTypeId=1&subTypeId=9 的活动目录
+  (133 个活动名,2026-12-28 抓取)及 2 个目录未收的网页活动(暖笺贺春 / 分拣吧！管礼员);
+  SUPPLY 的限时任务 key 直接取 `ACTIVITY_NAMES.<成员>.value`(多池 / 多赛季同名项
+  合并为该版本一条,数值相加),值直接引用成员 `.reward`(多版本分项引用 `.by_version[版本]`);
+  成员带 `reward` = 限定抽奖励(已入表取 SUPPLY 表内值,多池 / 多赛季按成员合计;
+  未入表按解包 / 别名补全,无抽数为 0;如权限等阶奖励 9.0、蚀像寻遗 2.0、
+  影拓丰碑 ↔ 丰碑留名 2.4)。目录多出的为无抽数 / 不计入项(赠礼、体力、跨游戏陈列品、
+  邮件材料、网页拉新、基础凭证;权限等阶奖励 / 蚀像寻遗已分别计入杂项 / 常驻任务,
+  影拓丰碑与丰碑留名同一玩法)。
+  **Skland Wiki 任务目录核对**:`TASK_NAMES` 枚举原样收录
+  https://wiki.skland.com/endfield/catalog?mainTypeId=1&subTypeId=8 的任务目录
+  (310 个任务名,2026-12-28 抓取)及 37 个目录未收的表内任务名(33 个解包委托、
+  蚀像寻遗 / 破阵 / 致后来人,以及解包名「走近巨菇」——目录写作「走进巨菇」);
+  常驻任务 key 直接取 `TASK_NAMES.<成员>.value`(目录原名含章节前缀 / 空格 / 分隔符
+  原样入表),值直接引用成员 `.reward`(多版本分项如蚀像寻遗引用 `.by_version[版本]`);
+  成员带 `reward` = 限定抽奖励(已入表取 SUPPLY 表内值,同名多版本按成员合计,未入表
+  取同名活动 / 解包值,无抽数为 0;走近巨菇 0.15 同解包任务)。改用目录原名作 key 后,
+  `--check` 的任务 / 活动名对拍不再与表内 key 对齐,停止维护。
   单元测试见 `tests/test_gacha_count_pulls.py`。
 
 - **recipe_calc.py + solvers/ — 配方用料求解**(`enddata analysis recipe [ITEM] [QTY] [--have 物品,…] [--recipe 物品=配方ID …] [--solver z3] [--no-byproducts] [--json]`):
