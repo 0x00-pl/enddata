@@ -68,7 +68,7 @@ from datetime import datetime, timezone
 from itertools import accumulate, pairwise
 from pathlib import Path
 
-from analysis.gacha_count_pulls import VersionSupply, count_pulls, version_windows
+from analysis.gacha_count_pulls import VersionSupply, count_pulls
 from tools.tables import DATA_DIR, REPORTS_DIR
 
 # ---------------------------------------------------------------- 常量
@@ -1130,22 +1130,15 @@ def render_collection_chart(title: str,
     return out_path
 
 
-def supply_ratio_rows(by_version: dict[str, list[tuple[int, int]]], *,
-                      include_unfinished: bool = False
+def supply_ratio_rows(by_version: dict[str, list[tuple[int, int]]]
                       ) -> list[tuple[str, float, float, float]]:
     """逐版本全勤对照(总抽数口径):每版本一行 (版本号, 平铺期望, 零氪全勤
     供给, 大小月卡供给)。期望 = 该版本末位首发池抽完时的累计总抽数均值
     (simulate_collection(by_version=…) 的快照);供给与 run() 画参考线同式 ——
     福利直送 total_free_pulls / total_pass_pulls + 同一批快照的免费券均值 −
-    已含在福利直送里的当期券(签到 + 可购)。未结束的版本(结束日 > 今天)默认
-    跳过,等版本结束再画;include_unfinished=True 时照画。"""
+    已含在福利直送里的当期券(签到 + 可购)。"""
     rows = []
-    windows = version_windows()
-    today = datetime.now(timezone.utc).date()
     for v, snaps in sorted(by_version.items(), key=lambda kv: version_key(kv[0])):
-        end = windows.get(v, (None, None))[1]
-        if not include_unfinished and end is not None and end > today:
-            continue
         expect = sum(t for t, _ in snaps) / len(snaps)
         free = sum(f for _, f in snaps) / len(snaps)
         excluded = sum(p.sign_in_tickets + BANNER_TICKETS
@@ -1385,7 +1378,7 @@ def run(version: str | None = None, plot: bool = False,
     version 为目标版本或卡池(全勤对照截止版本;配合 --plot 指定统计范围),
     缺省取最新版本。plot=True 绘制集齐概率曲线(横坐标总寻访次数、
     纵坐标集齐概率,SVG 零依赖),并输出逐版本「累计供给 ÷ 平铺期望」折线图
-    reports/gacha-supply-ratio.svg(零氪全勤 / 大小月卡两条线,已结束版本)。
+    reports/gacha-supply-ratio.svg(零氪全勤 / 大小月卡两条线,全部版本)。
     method 选择概率计算方式:simulate = 状态机蒙特卡洛(默认,含顺路/
     跳过与下期券);analytic = 解析(卷积上界,快、保守);both = 两者都画。
     """
@@ -1466,8 +1459,8 @@ def run(version: str | None = None, plot: bool = False,
                      if marks else "")
         print(f"  {path}(平铺全图鉴策略,{len(plan)} 个首发池,"
               f"方式 {method}{tail_note})")
-        # 逐版本供给比(已结束版本,不随 version 截断;未结束的当前版本暂不画):
-        # 与上面的零氪/月卡参考线同式,末点 = 参考线在最后已结束版本的比值
+        # 逐版本供给比(全部版本,不随 version 截断):与上面的零氪/月卡参考线
+        # 同式,末点 = 参考线在最新版本的比值
         ratio_path = render_supply_ratio_chart(
             supply_ratio_rows(by_version),
             REPORTS_DIR / "gacha-supply-ratio.svg")
