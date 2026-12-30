@@ -2,9 +2,9 @@
   "repos": {
     "rmxlinux/EndfieldData": {
       "branch": "main",
-      "sha": "54b0ea00f",
-      "date": "2026-12-16",
-      "subject": "Update 12/16"
+      "sha": "292ce75a6",
+      "date": "2026-12-29",
+      "subject": "Update 12/29: Starting next year, the commit format will be MM/DD/YY"
     },
     "AndreaFrederica/jei-web": {
       "branch": "master",
@@ -37,9 +37,9 @@
       "subject": "Add Arknights Endfield 1.2.4 sample dumps"
     }
   },
-  "updatedAt": "2026-12-18T12:19:07+00:00",
+  "updatedAt": "2026-12-30T01:48:21+00:00",
   "game": {
-    "build": "initial_12641590-7_main_12641590-7",
-    "checkedAt": "2026-12-17T01:49:09+00:00"
+    "build": "initial_13078852-8_main_13078852-8",
+    "checkedAt": "2026-12-30T01:48:21+00:00"
   }
 }

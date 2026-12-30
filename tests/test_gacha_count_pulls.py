@@ -27,10 +27,10 @@ from analysis.gacha_count_pulls import (
 
 # 不含月卡两类的合计(含信用商店,四舍五入)
 NO_CARD_TOTAL = {"1.0": 264, "1.1": 95, "1.2": 112, "1.3": 80, "1.4": 111,
-                 "1.5": 77, "1.6": 98, "1.7": 68}
+                 "1.5": 77, "1.6": 98, "1.7": 80}
 # 口径「零氪」的逐版本取值(四舍五入,含信用商店);任务与活动经解包数据集逐条核对
 F2P_TOTAL = {"1.0": 264, "1.1": 95, "1.2": 112, "1.3": 80, "1.4": 111, "1.5": 77,
-             "1.6": 98, "1.7": 68}
+             "1.6": 98, "1.7": 80}
 
 
 def _rounded(pulls: dict[str, float]) -> dict[str, int]:
@@ -54,16 +54,21 @@ def test_table_categories_registered() -> None:
 
 
 def test_activity_names_enum() -> None:
-    """Skland Wiki 活动名(133 个,2026-12-28 抓取)+ 2 个网页活动做成枚举;
-    SUPPLY 的活动名引用枚举成员,成员带 reward = 限定抽奖励。"""
+    """Skland Wiki 活动名(133 个,2026-12-28 抓取)+ 2 个网页活动 + 2 个
+    2026-12-29 解包新增活动做成枚举;SUPPLY 的活动名引用枚举成员,
+    成员带 reward = 限定抽奖励。"""
     enum = supply.ACTIVITY_NAMES
-    assert len(enum) == len({item.value for item in enum}) == 135
+    assert len(enum) == len({item.value for item in enum}) == 137
     assert {"行军者的报到", "权限等阶奖励", "密境行者 | 菌类秘事",
             "丰碑揭示 ・ 暴虐", "影拓丰碑 | 暴君武装", "暖笺贺春",
-            "分拣吧！管礼员"} <= {item.value for item in enum}
+            "分拣吧！管礼员", "周年庆典月卡", "苍白异动签到"} <= {
+                item.value for item in enum}
     assert all(isinstance(item.value, str) and item.reward >= 0 for item in enum)
     assert supply.SUPPLY["1.0"].count(("限时任务", "唤醒签到")) == pytest.approx(12.0)
     assert enum.唤醒签到.reward == pytest.approx(12.0)
+    assert enum.周年庆典月卡.reward == pytest.approx(12.0)
+    assert enum.苍白异动签到.reward == pytest.approx(1.0)
+    assert supply.SUPPLY["1.7"].count(("限时任务", "周年庆典月卡")) == pytest.approx(12.0)
     assert enum.作战演练_零号委托.reward == pytest.approx(0.6)
     assert enum.密境行者.reward == pytest.approx(6.0)
     assert enum.战争回响_追忆赛季.reward == pytest.approx(1.6)
@@ -269,7 +274,7 @@ def test_task_groups_use_dataset_names() -> None:
         supply.ACTIVITY_NAMES.爱_呐喊和原型机,
         supply.ACTIVITY_NAMES.信使的信))) == pytest.approx(4.8)
     both = {"1.0": 79.6, "1.1": 44.16, "1.2": 46.82, "1.3": 28.88, "1.4": 47.6,
-            "1.5": 28.5, "1.6": 36.62, "1.7": 22.45}
+            "1.5": 28.5, "1.6": 36.62, "1.7": 34.45}
     for v, n in both.items():
         assert SUPPLY[v].permanent_pulls() + SUPPLY[v].limited_pulls() == pytest.approx(n)
     assert SUPPLY["1.2"].count(
@@ -429,6 +434,6 @@ def test_gacha_supply_matches_table() -> None:
     assert gacha.VERSION_FREE_PULLS == F2P_TOTAL
     versions = list(F2P_TOTAL)
     assert [gacha.total_free_pulls(v) for v in versions] == [
-        264, 359, 471, 551, 662, 739, 837, 905]
+        264, 359, 471, 551, 662, 739, 837, 917]
     assert [gacha.total_pass_pulls(v) for v in versions] == [
-        292, 409, 549, 653, 792, 894, 1016, 1109]
+        292, 409, 549, 653, 792, 894, 1016, 1121]

@@ -282,7 +282,7 @@ endfield-calc 已实测验证);`consumeRateUpperLimit`(30,超供钳制)与
 
 ### tasks/ — 任务与活动
 按类别分两个子目录:`data/tasks/missions/<任务id>.json`(591)、
-`data/tasks/activities/<活动id>.json`(133),`index.json` 为两类 id 清单。
+`data/tasks/activities/<活动id>.json`(135),`index.json` 为两类 id 清单。
 - 任务:来源 `Json/MissionRuntimeAsset/<任务id>_meta.json`(任务类型 / 重要度 /
   rewardId)× `TextTable`(`<任务id>_name`;没有该键的任务,任务名键在完整任务文件
   `Json/MissionRuntimeAsset/<任务id>.json` 的 `missionName.key`,如委托「像差探索
